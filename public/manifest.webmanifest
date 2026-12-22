@@ -1,0 +1,18 @@
+{
+  "name": "GuitarMaster · 吉他樂理與練習室",
+  "short_name": "GuitarMaster",
+  "description": "全方位吉他樂理與練習工具：和弦進行、動態六線譜練習、指板探索器、五度圈、CAGED、三和弦、琶音、聽力訓練、節拍器與調音器。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0D121B",
+  "theme_color": "#0D121B",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
