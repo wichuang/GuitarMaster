@@ -6,7 +6,7 @@ export interface TabEvent {
   durationBeats: number; // e.g., 1/3 for triplet, 0.5 for eighth, 1 for quarter
   measure: number; // 1-based measure
   tripletGroup?: boolean;
-  technique?: 'h' | 'p' | '/' | 'b';
+  technique?: 'h' | 'p' | '/' | 'b' | 'v';
 }
 
 export interface PracticeExercise {
@@ -30,7 +30,7 @@ export interface PracticeExercise {
     durationBeats: number;
     measure: number;
     tripletGroup?: boolean;
-    technique?: 'h' | 'p' | '/' | 'b';
+    technique?: 'h' | 'p' | '/' | 'b' | 'v';
   }[];
 }
 
@@ -227,6 +227,50 @@ export const PRACTICE_EXERCISES: PracticeExercise[] = [
       { stringIdx: 2, relFret: 2, durationBeats: 0.5, measure: 2 },
       { stringIdx: 1, relFret: 2, durationBeats: 0.5, measure: 2 },
       { stringIdx: 0, relFret: 0, durationBeats: 2, measure: 2 },
+    ],
+  },
+  {
+    id: 'ac-06',
+    code: 'AC-06',
+    title: '木吉他抒情獨奏 · 滑音與揉弦',
+    difficulty: '中級',
+    type: '樂句即興',
+    technique: '指彈分解',
+    description: '中級 · 木吉他抒情獨奏 · 結合滑音(/)、捶弦(h)、勾弦(p)與自然揉弦(v)表現力。',
+    defaultRootSemitone: 7, // G major (baseFret 3)
+    scaleId: 'major',
+    defaultBpm: 72,
+    measures: 4,
+    baseFret: 3,
+    relEvents: [
+      // Measure 1: Melodic climb with slide & hammer-on
+      { stringIdx: 3, relFret: 4, durationBeats: 0.5, measure: 1 },
+      { stringIdx: 4, relFret: 2, durationBeats: 0.5, measure: 1 },
+      { stringIdx: 4, relFret: 5, durationBeats: 0.5, measure: 1, technique: '/' },
+      { stringIdx: 4, relFret: 7, durationBeats: 0.5, measure: 1, technique: 'h' },
+      { stringIdx: 4, relFret: 5, durationBeats: 0.5, measure: 1, technique: 'p' },
+      { stringIdx: 5, relFret: 4, durationBeats: 1.5, measure: 1, technique: 'v' },
+      // Measure 2: Singing phrase on high strings
+      { stringIdx: 5, relFret: 5, durationBeats: 0.5, measure: 2, technique: 'h' },
+      { stringIdx: 5, relFret: 4, durationBeats: 0.5, measure: 2, technique: 'p' },
+      { stringIdx: 4, relFret: 5, durationBeats: 0.5, measure: 2 },
+      { stringIdx: 4, relFret: 7, durationBeats: 0.5, measure: 2, technique: '/' },
+      { stringIdx: 5, relFret: 7, durationBeats: 0.5, measure: 2 },
+      { stringIdx: 5, relFret: 5, durationBeats: 1.5, measure: 2, technique: 'v' },
+      // Measure 3: Gentle bend & descending melody
+      { stringIdx: 4, relFret: 7, durationBeats: 0.5, measure: 3 },
+      { stringIdx: 4, relFret: 7, durationBeats: 1, measure: 3, technique: 'b' },
+      { stringIdx: 4, relFret: 5, durationBeats: 0.5, measure: 3, technique: 'p' },
+      { stringIdx: 3, relFret: 4, durationBeats: 0.5, measure: 3 },
+      { stringIdx: 3, relFret: 6, durationBeats: 0.5, measure: 3, technique: 'h' },
+      { stringIdx: 4, relFret: 5, durationBeats: 1, measure: 3, technique: 'v' },
+      // Measure 4: Warm resolution to root
+      { stringIdx: 4, relFret: 2, durationBeats: 0.5, measure: 4 },
+      { stringIdx: 4, relFret: 5, durationBeats: 0.5, measure: 4, technique: '/' },
+      { stringIdx: 4, relFret: 2, durationBeats: 0.5, measure: 4, technique: 'p' },
+      { stringIdx: 3, relFret: 4, durationBeats: 0.5, measure: 4 },
+      { stringIdx: 3, relFret: 2, durationBeats: 0.5, measure: 4, technique: 'p' },
+      { stringIdx: 2, relFret: 2, durationBeats: 1.5, measure: 4, technique: 'v' },
     ],
   },
 ];

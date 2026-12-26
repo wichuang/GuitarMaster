@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { X, ChevronDown, ChevronUp, Star, Trash2, BookOpen, Compass } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, ChevronDown, ChevronUp, BookOpen, Compass, Volume2, Play } from 'lucide-react';
+import { audioEngine, EngineMode, GuitarTone } from '../audio/audioEngine';
 
 export interface FavoriteItem {
   id: string;
@@ -7,6 +8,7 @@ export interface FavoriteItem {
   detail: string;
   pageId: string;
   createdAt: string;
+  data?: Record<string, unknown>;
 }
 
 interface GuideSection {
@@ -114,22 +116,34 @@ const GUIDE_SECTIONS: GuideSection[] = [
 interface MenuModalProps {
   isOpen: boolean;
   onClose: () => void;
-  favorites: FavoriteItem[];
-  onRemoveFavorite: (id: string) => void;
   onJumpPage: (pageId: string) => void;
 }
 
 export const MenuModal: React.FC<MenuModalProps> = ({
   isOpen,
   onClose,
-  favorites,
-  onRemoveFavorite,
   onJumpPage,
 }) => {
-  const [tab, setTab] = useState<'guide' | 'favorites'>('guide');
+  const [tab, setTab] = useState<'sound' | 'guide'>('sound');
   const [expandedId, setExpandedId] = useState<string>('progression');
+  const [, setTick] = useState<number>(0);
+  const [demoTone, setDemoTone] = useState<GuitarTone>('acoustic');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return audioEngine.subscribe(() => setTick((n) => n + 1));
+  }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const statusLabel = (tone: GuitarTone) => {
+    const s = audioEngine.getToneSampleStatus(tone);
+    if (audioEngine.engineMode === 'physical') return '物理建模模式';
+    if (s === 'ready') return '真實採樣已就緒';
+    if (s === 'loading') return '載入真實採樣中...';
+    if (s === 'fallback') return '離線 · 物理建模';
+    return '待載入（彈奏即自動載入）';
+  };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -143,22 +157,162 @@ export const MenuModal: React.FC<MenuModalProps> = ({
 
         <div className="segmented" style={{ marginBottom: 14 }}>
           <button
+            className={`segmented-btn ${tab === 'sound' ? 'active-blue' : ''}`}
+            onClick={() => setTab('sound')}
+          >
+            <Volume2 size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+            音色引擎
+          </button>
+          <button
             className={`segmented-btn ${tab === 'guide' ? 'active-blue' : ''}`}
             onClick={() => setTab('guide')}
           >
             <BookOpen size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
             使用方式
           </button>
-          <button
-            className={`segmented-btn ${tab === 'favorites' ? 'active-blue' : ''}`}
-            onClick={() => setTab('favorites')}
-          >
-            <Star size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-            收藏 ({favorites.length})
-          </button>
         </div>
 
-        {tab === 'guide' ? (
+        {tab === 'sound' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div
+              style={{
+                background: '#192233',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 12,
+                padding: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ fontSize: 14, fontWeight: 700 }}>音源引擎模式</div>
+              <div className="segmented">
+                <button
+                  className={`segmented-btn ${audioEngine.engineMode === 'auto' ? 'active-blue' : ''}`}
+                  onClick={() => {
+                    audioEngine.engineMode = 'auto' as EngineMode;
+                    void audioEngine.preloadTone(demoTone);
+                  }}
+                >
+                  真實採樣優先
+                </button>
+                <button
+                  className={`segmented-btn ${audioEngine.engineMode === 'physical' ? 'active-blue' : ''}`}
+                  onClick={() => {
+                    audioEngine.engineMode = 'physical' as EngineMode;
+                  }}
+                >
+                  物理建模（離線）
+                </button>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                「真實採樣優先」會自動載入真實錄製的鋼弦木吉他／尼龍弦／電吉他採樣，載入完成前或離線時自動無縫切換至 Karplus-Strong 物理撥弦建模與琴箱共鳴。
+              </div>
+            </div>
+
+            <div
+              style={{
+                background: '#192233',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 12,
+                padding: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 13.5, fontWeight: 700 }}>空間殘響（Reverb）</span>
+                <span style={{ fontSize: 12.5, color: '#9CC1FF', fontWeight: 700 }}>
+                  {Math.round(audioEngine.reverbMix * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={80}
+                value={Math.round(audioEngine.reverbMix * 100)}
+                onChange={(e) => {
+                  audioEngine.reverbMix = Number(e.target.value) / 100;
+                }}
+                className="slider"
+              />
+
+              <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 4 }}>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={audioEngine.vibratoEnabled}
+                    onChange={(e) => {
+                      audioEngine.vibratoEnabled = e.target.checked;
+                      setTick((n) => n + 1);
+                    }}
+                  />
+                  自然揉弦（Vibrato）
+                </label>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={audioEngine.humanizeEnabled}
+                    onChange={(e) => {
+                      audioEngine.humanizeEnabled = e.target.checked;
+                      setTick((n) => n + 1);
+                    }}
+                  />
+                  真人力度與微時差擬真
+                </label>
+              </div>
+            </div>
+
+            <div
+              style={{
+                background: '#192233',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 12,
+                padding: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 13.5, fontWeight: 700 }}>獨奏表現力試聽</span>
+                <span style={{ fontSize: 11.5, color: '#7BA9FF' }}>{statusLabel(demoTone)}</span>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <select
+                  className="select-box"
+                  style={{ flex: 1 }}
+                  value={demoTone}
+                  onChange={(e) => {
+                    const t = e.target.value as GuitarTone;
+                    setDemoTone(t);
+                    if (audioEngine.engineMode === 'auto') void audioEngine.preloadTone(t);
+                  }}
+                >
+                  <option value="acoustic">原聲鋼弦木吉他</option>
+                  <option value="nylon">尼龍古典吉他</option>
+                  <option value="electric">清音電吉他</option>
+                  <option value="overdrive">輕破音電吉他</option>
+                </select>
+                <button
+                  className="btn btn-primary"
+                  onClick={async () => {
+                    if (audioEngine.engineMode === 'auto' && audioEngine.getToneSampleStatus(demoTone) === 'idle') {
+                      await audioEngine.preloadTone(demoTone);
+                    }
+                    audioEngine.playAcousticSoloDemo(demoTone);
+                  }}
+                >
+                  <Play size={14} fill="currentColor" /> 試聽獨奏
+                </button>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                示範包含：和弦琶音、滑音(/)、捶弦(h)、勾弦(p)、自然揉弦(v)與空間殘響。也可至「練習 → AC-06」完整跟彈。
+              </div>
+            </div>
+          </div>
+        ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 4 }}>
               依工具瀏覽 — 選擇下方頁面，了解主要控制項；在 iPhone Safari 可點「分享 → 加入主畫面」安裝為獨立 App。
@@ -230,47 +384,6 @@ export const MenuModal: React.FC<MenuModalProps> = ({
                 </div>
               );
             })}
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {favorites.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-secondary)', fontSize: 13.5 }}>
-                尚未儲存任何收藏。您可以在各功能頁點擊「☆」按鈕儲存喜愛的和弦進行或練習。
-              </div>
-            ) : (
-              favorites.map((fav) => (
-                <div
-                  key={fav.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    background: '#192233',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: 12,
-                    padding: '10px 12px',
-                  }}
-                >
-                  <div
-                    style={{ cursor: 'pointer', flex: 1 }}
-                    onClick={() => {
-                      onJumpPage(fav.pageId);
-                      onClose();
-                    }}
-                  >
-                    <div style={{ fontSize: 14, fontWeight: 700 }}>{fav.title}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{fav.detail}</div>
-                  </div>
-                  <button
-                    className="btn btn-icon btn-sm"
-                    onClick={() => onRemoveFavorite(fav.id)}
-                    title="移除收藏"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))
-            )}
           </div>
         )}
       </div>

@@ -526,3 +526,64 @@ input[type='range'].slider::-webkit-slider-thumb {
   z-index: 120;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
 }
+
+@keyframes stringPluckGlow {
+  0% {
+    opacity: 0;
+    stroke-width: 1.5;
+  }
+  18% {
+    opacity: 1;
+    stroke-width: 3.4;
+  }
+  55% {
+    opacity: 0.78;
+    stroke-width: 2.4;
+  }
+  100% {
+    opacity: 0;
+    stroke-width: 1.2;
+  }
+}
+
+@keyframes strumArrowDown {
+  0% {
+    opacity: 0.35;
+    transform: translateY(-4px);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(2px);
+  }
+  100% {
+    opacity: 0.85;
+    transform: translateY(0);
+  }
+}
+
+@keyframes strumArrowUp {
+  0% {
+    opacity: 0.35;
+    transform: translateY(4px);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+  100% {
+    opacity: 0.85;
+    transform: translateY(0);
+  }
+}
+
+.chord-string-pluck {
+  animation: stringPluckGlow 360ms ease-out both;
+}
+
+.strum-arrow-down {
+  animation: strumArrowDown 260ms ease-out both;
+}
+
+.strum-arrow-up {
+  animation: strumArrowUp 260ms ease-out both;
+}

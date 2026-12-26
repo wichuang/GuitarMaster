@@ -139,20 +139,23 @@ export interface ScaleDefinition {
   intervals: number[];
   category: 'mode' | 'pentatonic' | 'blues';
   blueNote?: number;
+  characteristicIntervals?: number[];
 }
 
 export const SCALES: ScaleDefinition[] = [
-  { id: 'major', name: '大調 (Ionian)', shortName: '大調', intervals: [0, 2, 4, 5, 7, 9, 11], category: 'mode' },
-  { id: 'minor', name: '自然小調 (Aeolian)', shortName: '小調', intervals: [0, 2, 3, 5, 7, 8, 10], category: 'mode' },
-  { id: 'dorian', name: 'Dorian 調式', shortName: 'Dorian', intervals: [0, 2, 3, 5, 7, 9, 10], category: 'mode' },
-  { id: 'phrygian', name: 'Phrygian 調式', shortName: 'Phrygian', intervals: [0, 1, 3, 5, 7, 8, 10], category: 'mode' },
-  { id: 'lydian', name: 'Lydian 調式', shortName: 'Lydian', intervals: [0, 2, 4, 6, 7, 9, 11], category: 'mode' },
-  { id: 'mixolydian', name: 'Mixolydian 調式', shortName: 'Mixolydian', intervals: [0, 2, 4, 5, 7, 9, 10], category: 'mode' },
-  { id: 'locrian', name: 'Locrian 調式', shortName: 'Locrian', intervals: [0, 1, 3, 5, 6, 8, 10], category: 'mode' },
+  { id: 'major', name: '伊奧尼亞（大調）', shortName: '伊奧尼亞 (大調)', intervals: [0, 2, 4, 5, 7, 9, 11], category: 'mode', characteristicIntervals: [11] },
+  { id: 'minor', name: '愛奧尼亞（小調）', shortName: '愛奧尼亞 (小調)', intervals: [0, 2, 3, 5, 7, 8, 10], category: 'mode', characteristicIntervals: [8] },
+  { id: 'dorian', name: '多利亞 (Dorian)', shortName: '多利亞', intervals: [0, 2, 3, 5, 7, 9, 10], category: 'mode', characteristicIntervals: [9] },
+  { id: 'phrygian', name: '弗里几亞 (Phrygian)', shortName: '弗里几亞', intervals: [0, 1, 3, 5, 7, 8, 10], category: 'mode', characteristicIntervals: [1] },
+  { id: 'lydian', name: '利底亞 (Lydian)', shortName: '利底亞', intervals: [0, 2, 4, 6, 7, 9, 11], category: 'mode', characteristicIntervals: [6] },
+  { id: 'mixolydian', name: '混合利底亞 (Mixolydian)', shortName: '混合利底亞', intervals: [0, 2, 4, 5, 7, 9, 10], category: 'mode', characteristicIntervals: [10] },
+  { id: 'locrian', name: '洛克里亞 (Locrian)', shortName: '洛克里亞', intervals: [0, 1, 3, 5, 6, 8, 10], category: 'mode', characteristicIntervals: [1, 6] },
+  { id: 'harmonic-minor', name: '和聲小調', shortName: '和聲小調', intervals: [0, 2, 3, 5, 7, 8, 11], category: 'mode', characteristicIntervals: [11] },
+  { id: 'melodic-minor', name: '旋律小調（爵士）', shortName: '旋律小調', intervals: [0, 2, 3, 5, 7, 9, 11], category: 'mode', characteristicIntervals: [9, 11] },
   { id: 'major-pentatonic', name: '大調五聲音階', shortName: '大調五聲音階', intervals: [0, 2, 4, 7, 9], category: 'pentatonic' },
   { id: 'minor-pentatonic', name: '小調五聲音階', shortName: '小調五聲音階', intervals: [0, 3, 5, 7, 10], category: 'pentatonic' },
-  { id: 'minor-blues', name: '小調藍調音階', shortName: '小調 藍調音階', intervals: [0, 3, 5, 6, 7, 10], category: 'blues', blueNote: 6 },
-  { id: 'major-blues', name: '大調藍調音階', shortName: '大調 藍調音階', intervals: [0, 2, 3, 4, 7, 9], category: 'blues', blueNote: 3 },
+  { id: 'minor-blues', name: '藍調（小調）', shortName: '小調 藍調音階', intervals: [0, 3, 5, 6, 7, 10], category: 'blues', blueNote: 6, characteristicIntervals: [6] },
+  { id: 'major-blues', name: '藍調（大調）', shortName: '大調 藍調音階', intervals: [0, 2, 3, 4, 7, 9], category: 'blues', blueNote: 3, characteristicIntervals: [3] },
 ];
 
 export function noteToSemitone(note: string): number {
@@ -204,68 +207,132 @@ export interface DiatonicChord {
 export type ChordQuality =
   | 'maj'
   | 'min'
+  | '5'
   | 'dim'
   | 'aug'
   | '7'
   | 'maj7'
   | 'min7'
   | 'm7b5'
+  | 'dim7'
+  | 'mmaj7'
+  | 'augmaj7'
+  | '7sus4'
+  | 'maj7sharp11'
   | 'sus2'
   | 'sus4'
   | 'add9'
+  | 'madd9'
+  | '6'
+  | 'min6'
+  | '69'
   | '9'
   | 'maj9'
-  | 'min9';
+  | 'min9'
+  | '11'
+  | 'maj11'
+  | 'min11'
+  | '13'
+  | 'maj13'
+  | 'min13';
 
 export const CHORD_INTERVALS: Record<ChordQuality, number[]> = {
   maj: [0, 4, 7],
   min: [0, 3, 7],
+  '5': [0, 7],
   dim: [0, 3, 6],
   aug: [0, 4, 8],
   '7': [0, 4, 7, 10],
   maj7: [0, 4, 7, 11],
   min7: [0, 3, 7, 10],
   m7b5: [0, 3, 6, 10],
+  dim7: [0, 3, 6, 9],
+  mmaj7: [0, 3, 7, 11],
+  augmaj7: [0, 4, 8, 11],
+  '7sus4': [0, 5, 7, 10],
+  maj7sharp11: [0, 4, 6, 7, 11],
   sus2: [0, 2, 7],
   sus4: [0, 5, 7],
   add9: [0, 4, 7, 14],
+  madd9: [0, 3, 7, 14],
+  '6': [0, 4, 7, 9],
+  min6: [0, 3, 7, 9],
+  '69': [0, 4, 7, 9, 14],
   '9': [0, 4, 7, 10, 14],
   maj9: [0, 4, 7, 11, 14],
   min9: [0, 3, 7, 10, 14],
+  '11': [0, 4, 7, 10, 14, 17],
+  maj11: [0, 4, 7, 11, 14, 17],
+  min11: [0, 3, 7, 10, 14, 17],
+  '13': [0, 4, 7, 10, 14, 21],
+  maj13: [0, 4, 7, 11, 14, 21],
+  min13: [0, 3, 7, 10, 14, 21],
 };
 
 export const CHORD_QUALITY_SUFFIX: Record<ChordQuality, string> = {
   maj: '',
   min: 'm',
-  dim: '°',
-  aug: '+',
+  '5': '5',
+  dim: 'dim',
+  aug: 'aug',
   '7': '7',
   maj7: 'maj7',
   min7: 'm7',
   m7b5: 'm7b5',
+  dim7: 'dim7',
+  mmaj7: 'm(maj7)',
+  augmaj7: 'aug(maj7)',
+  '7sus4': '7sus4',
+  maj7sharp11: 'maj7#11',
   sus2: 'sus2',
   sus4: 'sus4',
   add9: 'add9',
+  madd9: 'madd9',
+  '6': '6',
+  min6: 'm6',
+  '69': '6/9',
   '9': '9',
   maj9: 'maj9',
   min9: 'm9',
+  '11': '11',
+  maj11: 'maj11',
+  min11: 'm11',
+  '13': '13',
+  maj13: 'maj13',
+  min13: 'm13',
 };
 
 export const CHORD_QUALITY_ZH: Record<ChordQuality, string> = {
   maj: '大調',
   min: '小調',
-  dim: '減',
-  aug: '增',
-  '7': '屬七',
-  maj7: '大七',
-  min7: '小七',
-  m7b5: '半減七',
-  sus2: '掛二',
-  sus4: '掛四',
-  add9: '加九',
-  '9': '屬九',
-  maj9: '大九',
-  min9: '小九',
+  '5': '強力五度',
+  dim: '減三和弦',
+  aug: '增三和弦',
+  '7': '屬七和弦',
+  maj7: '大7',
+  min7: '小7',
+  m7b5: '半減',
+  dim7: '減七和弦',
+  mmaj7: '小大7',
+  augmaj7: '增大7',
+  '7sus4': '屬7掛4',
+  maj7sharp11: '大7升11',
+  sus2: '掛2',
+  sus4: '掛4',
+  add9: '加9',
+  madd9: '小加9',
+  '6': '大6',
+  min6: '小6',
+  '69': '六九和弦',
+  '9': '屬9',
+  maj9: '大9',
+  min9: '小9',
+  '11': '屬11',
+  maj11: '大11',
+  min11: '小11',
+  '13': '屬13',
+  maj13: '大13',
+  min13: '小13',
 };
 
 export function formatChordSymbol(rootSemitone: number, quality: ChordQuality, preferFlat = false): string {

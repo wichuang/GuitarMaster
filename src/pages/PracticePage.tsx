@@ -10,14 +10,20 @@ import {
 import { PRACTICE_EXERCISES, transposeExerciseEvents } from '../music/exercises';
 import { HorizontalFretboard, FretDot } from '../components/HorizontalFretboard';
 import { TabView } from '../components/TabView';
+import { FavoriteItem } from '../components/MenuModal';
 import { audioEngine, GuitarTone } from '../audio/audioEngine';
 
 interface PracticePageProps {
-  onSaveFavorite: (title: string, detail: string) => void;
+  onSaveFavorite: (title: string, detail: string, data?: Record<string, unknown>) => void;
   showToast: (msg: string) => void;
+  restoreFavorite?: { fav: FavoriteItem; nonce: number } | null;
 }
 
-export const PracticePage: React.FC<PracticePageProps> = ({ onSaveFavorite, showToast }) => {
+export const PracticePage: React.FC<PracticePageProps> = ({
+  onSaveFavorite,
+  showToast,
+  restoreFavorite,
+}) => {
   const [difficulty, setDifficulty] = useState<string>('所有級別');
   const [typeFilter, setTypeFilter] = useState<string>('練習與樂句');
   const [technique, setTechnique] = useState<string>('所有技巧');
@@ -70,6 +76,33 @@ export const PracticePage: React.FC<PracticePageProps> = ({ onSaveFavorite, show
     setStatusText('就緒');
   }, [exercise.id, exercise.defaultBpm]);
 
+  // Restore saved practice favorite
+  useEffect(() => {
+    if (!restoreFavorite) return;
+    const data = restoreFavorite.fav.data as
+      | {
+          kind?: string;
+          exerciseId?: string;
+          keyFilter?: string;
+          bpm?: number;
+          guitarTone?: GuitarTone;
+        }
+      | undefined;
+    if (data?.kind === 'practice' && data.exerciseId) {
+      setDifficulty('所有級別');
+      setTypeFilter('練習與樂句');
+      setTechnique('所有技巧');
+      setOnlyFavorites(false);
+      setSelectedId(data.exerciseId);
+      if (data.keyFilter) setKeyFilter(data.keyFilter);
+      if (data.guitarTone) setGuitarTone(data.guitarTone);
+      if (typeof data.bpm === 'number') {
+        window.setTimeout(() => setBpm(data.bpm!), 0);
+      }
+      showToast(`已載入收藏：${restoreFavorite.fav.title}`);
+    }
+  }, [restoreFavorite]);
+
   // Playback engine
   useEffect(() => {
     if (!isPlaying) {
@@ -100,8 +133,14 @@ export const PracticePage: React.FC<PracticePageProps> = ({ onSaveFavorite, show
       setStatusText(`播放中 · 小節 ${ev.measure}/${exercise.measures}`);
 
       const midi = STANDARD_TUNING_MIDI[ev.stringIdx] + ev.fret;
+      const prevEv = idx > 0 ? events[idx - 1] : null;
+      const prevMidi = prevEv ? STANDARD_TUNING_MIDI[prevEv.stringIdx] + prevEv.fret : undefined;
       const durSec = (60 / bpm) * ev.durationBeats;
-      audioEngine.playGuitarNote(midi, guitarTone, undefined, Math.max(0.25, durSec * 1.4), 0.8);
+      audioEngine.playGuitarNote(midi, guitarTone, undefined, Math.max(0.28, durSec * 1.45), 0.82, {
+        technique: ev.technique ?? 'normal',
+        fromMidi: ev.technique === '/' ? prevMidi : undefined,
+        vibrato: ev.technique === 'v' || ev.durationBeats >= 1.25,
+      });
 
       if (useMetronome && Math.abs(beatAccum - Math.round(beatAccum)) < 0.05) {
         audioEngine.playMetronomeClick(Math.round(beatAccum) % 4 === 0 ? 'accent' : 'normal', 'wood');
@@ -142,8 +181,9 @@ export const PracticePage: React.FC<PracticePageProps> = ({ onSaveFavorite, show
   }, [isPlaying, bpm, guitarTone, useMetronome, loop, countIn, events, exercise.measures]);
 
   // Fretboard dots for current scale box
+  const maxEventFret = useMemo(() => Math.max(...events.map((e) => e.fret), baseFret + 5), [events, baseFret]);
   const minFret = Math.max(1, baseFret);
-  const maxFret = Math.min(16, baseFret + 5);
+  const maxFret = Math.min(18, Math.max(baseFret + 5, maxEventFret));
   const currentEv = events[activeIdx];
 
   const dots: FretDot[] = useMemo(() => {
@@ -176,7 +216,17 @@ export const PracticePage: React.FC<PracticePageProps> = ({ onSaveFavorite, show
       setFavoriteIds((prev) => prev.filter((id) => id !== exercise.id));
     } else {
       setFavoriteIds((prev) => [...prev, exercise.id]);
-      onSaveFavorite(`練習：${exercise.code} · ${exercise.title}`, `${semitoneToNote(rootSemitone)} ${scale.shortName} · ${bpm} BPM`);
+      onSaveFavorite(
+        `練習：${exercise.code} · ${exercise.title}`,
+        `${semitoneToNote(rootSemitone)} ${scale.shortName} · ${bpm} BPM`,
+        {
+          kind: 'practice',
+          exerciseId: exercise.id,
+          keyFilter,
+          bpm,
+          guitarTone,
+        }
+      );
     }
   };
 
@@ -414,7 +464,14 @@ export const PracticePage: React.FC<PracticePageProps> = ({ onSaveFavorite, show
           activeIndex={activeIdx}
           onSelectIndex={(idx, midi) => {
             setActiveIdx(idx);
-            audioEngine.playGuitarNote(midi, guitarTone);
+            const ev = events[idx];
+            const prevEv = idx > 0 ? events[idx - 1] : null;
+            const prevMidi = prevEv ? STANDARD_TUNING_MIDI[prevEv.stringIdx] + prevEv.fret : undefined;
+            audioEngine.playGuitarNote(midi, guitarTone, undefined, 1.4, 0.82, {
+              technique: ev?.technique ?? 'normal',
+              fromMidi: ev?.technique === '/' ? prevMidi : undefined,
+              vibrato: ev?.technique === 'v',
+            });
           }}
         />
 

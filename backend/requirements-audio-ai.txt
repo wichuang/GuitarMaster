@@ -1,0 +1,9 @@
+# 獨立本機音訊 AI 環境 (backend/.venv_audio_ai, 建議 Python 3.11)
+# 用於 Meta Demucs 6-Stem 吉他音軌分離 + Spotify Basic Pitch ONNX 複音轉錄
+demucs>=4.0.1
+basic-pitch>=0.4.0
+onnxruntime>=1.18.0
+torch>=2.2.0
+soundfile>=0.12.1
+numpy>=1.26.0
+scipy>=1.13.0

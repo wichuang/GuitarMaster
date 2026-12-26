@@ -3,11 +3,16 @@ import { ChordVoicing } from '../music/chords';
 import { STANDARD_TUNING_MIDI, semitoneToNote } from '../music/theory';
 
 export type DiagramLabelMode = 'fingers' | 'notes' | 'intervals' | 'none';
+export type DiagramHighlightMode = 'none' | 'root' | 'triad' | 'intervals';
 
 interface ChordDiagramProps {
   voicing: ChordVoicing;
   rootSemitone?: number;
   labelMode?: DiagramLabelMode;
+  highlightMode?: DiagramHighlightMode;
+  animateStrum?: boolean;
+  strumDirection?: 'down' | 'up' | null;
+  strumKey?: number;
   dotColor?: string;
   rootColor?: string;
   compact?: boolean;
@@ -18,6 +23,10 @@ export const ChordDiagram: React.FC<ChordDiagramProps> = ({
   voicing,
   rootSemitone,
   labelMode = 'fingers',
+  highlightMode = 'root',
+  animateStrum = false,
+  strumDirection = null,
+  strumKey = 0,
   dotColor = '#E8EEF8',
   rootColor = '#EF6A5B',
   compact = false,
@@ -130,6 +139,33 @@ export const ChordDiagram: React.FC<ChordDiagramProps> = ({
         );
       })}
 
+      {/* Animated plucked string glow waves in strum direction */}
+      {animateStrum && strumDirection && (
+        <g key={`pluck-${strumKey}`}>
+          {voicing.frets.map((fret, sIdx) => {
+            if (fret < 0) return null;
+            const x = padLeft + sIdx * stringGap;
+            const order = strumDirection === 'down' ? sIdx : 5 - sIdx;
+            const bow = (strumDirection === 'down' ? -1 : 1) * (2.4 - sIdx * 0.15);
+            const midY = padTop + gridH * 0.5;
+            return (
+              <path
+                key={`sp-${sIdx}`}
+                d={`M ${x} ${padTop} Q ${x + bow} ${midY} ${x} ${padTop + gridH}`}
+                fill="none"
+                stroke="#5EA6FF"
+                strokeLinecap="round"
+                className="chord-string-pluck"
+                style={{
+                  animationDelay: `${order * 24}ms`,
+                  filter: 'drop-shadow(0 0 4px rgba(74, 144, 255, 0.85))',
+                }}
+              />
+            );
+          })}
+        </g>
+      )}
+
       {/* Open (o) and Muted (x) indicators */}
       {voicing.frets.map((fret, sIdx) => {
         const x = padLeft + sIdx * stringGap;
@@ -194,9 +230,29 @@ export const ChordDiagram: React.FC<ChordDiagramProps> = ({
         const x = padLeft + sIdx * stringGap;
         const y = padTop + (rel + 0.5) * fretGap;
         const midi = STANDARD_TUNING_MIDI[sIdx] + fret;
-        const isRoot = rootSemitone !== undefined && ((midi - rootSemitone) % 12 + 12) % 12 === 0;
+        const interval = rootSemitone !== undefined ? ((midi - rootSemitone) % 12 + 12) % 12 : -1;
+        const isRoot = interval === 0;
+        const isThird = interval === 3 || interval === 4;
+        const isFifth = interval === 7;
         const text = getDotText(sIdx, fret, voicing.fingers[sIdx]);
-        const fill = isRoot && labelMode !== 'fingers' ? rootColor : dotColor;
+
+        let fill = dotColor;
+        let strokeColor = 'none';
+        if (highlightMode === 'root' && isRoot) {
+          fill = labelMode !== 'fingers' ? rootColor : dotColor;
+          strokeColor = rootColor;
+        } else if (highlightMode === 'triad') {
+          if (isRoot) fill = '#EF6A5B';
+          else if (isThird) fill = '#34C77B';
+          else if (isFifth) fill = '#F5A623';
+        } else if (highlightMode === 'intervals') {
+          if (isRoot) fill = '#EF6A5B';
+          else if (isThird) fill = '#34C77B';
+          else if (isFifth) fill = '#F5A623';
+          else if (interval === 10 || interval === 11) fill = '#A875FF';
+          else fill = '#4A90FF';
+        }
+
         const textFill = fill === '#E8EEF8' ? '#0F1522' : '#FFFFFF';
         return (
           <g key={`d-${sIdx}`}>
@@ -205,8 +261,8 @@ export const ChordDiagram: React.FC<ChordDiagramProps> = ({
               cy={y}
               r={7.5}
               fill={fill}
-              stroke={isRoot ? rootColor : 'none'}
-              strokeWidth={isRoot ? 1.8 : 0}
+              stroke={strokeColor}
+              strokeWidth={strokeColor !== 'none' ? 1.8 : 0}
             />
             {text && (
               <text

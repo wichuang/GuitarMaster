@@ -11,6 +11,12 @@ node_modules
 dist
 dist-ssr
 *.local
+data/favorites.json
+backend/.venv
+backend/.venv_audio_ai
+backend/media_cache
+backend/__pycache__
+backend/*.log
 
 # Editor directories and files
 .vscode/*
