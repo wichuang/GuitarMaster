@@ -236,7 +236,7 @@ export default function App() {
       {/* Desktop Sidebar for Mac */}
       <aside className="desktop-sidebar">
         <div className="sidebar-brand">
-          <img src="/icon.svg" alt="GuitarMaster" />
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="GuitarMaster" />
           <div>
             <div className="sidebar-brand-title">GuitarMaster</div>
             <div className="sidebar-brand-sub">Mac & iPhone 吉他練習室</div>

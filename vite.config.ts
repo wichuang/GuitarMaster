@@ -96,6 +96,7 @@ function favoritesSyncPlugin(): Plugin {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [react(), favoritesSyncPlugin()],
   server: {
     host: true,
