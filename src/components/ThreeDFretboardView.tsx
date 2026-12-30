@@ -4,7 +4,10 @@ import { UnifiedChord, UnifiedNote, UnifiedScore } from '../score/unifiedScore';
 import { getChordVoicings } from '../music/chords';
 import { ChordDiagram } from './ChordDiagram';
 
+export type ThreeDGuitarStyle = 'electric-left' | 'acoustic-cutaway';
+
 export interface ThreeDSettings {
+  guitarStyle: ThreeDGuitarStyle;
   autoTrack: boolean;
   perspective: number;
   rotateX: number;
@@ -19,14 +22,35 @@ export interface ThreeDSettings {
   watermarkText: string;
 }
 
-export const DEFAULT_3D_SETTINGS: ThreeDSettings = {
-  autoTrack: true,
+export const PRESET_3D_ELECTRIC: Partial<ThreeDSettings> = {
+  guitarStyle: 'electric-left',
   perspective: 880,
-  rotateX: 30,
+  rotateX: 28,
   rotateZ: 44,
-  scale: 1.02,
-  offsetX: -18,
-  offsetY: 68,
+  scale: 1.18,
+  offsetX: -12,
+  offsetY: 64,
+};
+
+export const PRESET_3D_ACOUSTIC: Partial<ThreeDSettings> = {
+  guitarStyle: 'acoustic-cutaway',
+  perspective: 760,
+  rotateX: 34,
+  rotateZ: -64,
+  scale: 1.12,
+  offsetX: 36,
+  offsetY: 118,
+};
+
+export const DEFAULT_3D_SETTINGS: ThreeDSettings = {
+  guitarStyle: 'acoustic-cutaway',
+  autoTrack: true,
+  perspective: 760,
+  rotateX: 34,
+  rotateZ: -64,
+  scale: 1.12,
+  offsetX: 36,
+  offsetY: 118,
   showTopTab: true,
   showChordCard: true,
   showTrail: true,
@@ -132,7 +156,11 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
 
   const activeVoicing = useMemo(() => {
     if (!activeChord) return null;
-    const list = getChordVoicings(activeChord.rootSemitone, activeChord.quality, ['open', 'barre']);
+    const list = getChordVoicings(activeChord.rootSemitone, activeChord.quality, ['barre', 'open']);
+    if (activeChord.frets && activeChord.frets.length === 6) {
+      const exact = list.find((v) => v.frets.every((f, i) => f === activeChord.frets![i]));
+      if (exact) return exact;
+    }
     return list[0] || null;
   }, [activeChord]);
 
@@ -142,17 +170,21 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
     return set;
   }, [activeNotes]);
 
+  const isAcoustic = settings.guitarStyle === 'acoustic-cutaway';
+
   const stageContent = (
     <div
       style={{
         position: 'relative',
         width: '100%',
-        maxWidth: recordingMode ? 430 : 390,
-        aspectRatio: '9 / 16',
+        maxWidth: recordingMode ? 480 : 540,
+        aspectRatio: '9 / 15',
         margin: '0 auto',
         borderRadius: recordingMode ? 0 : 20,
         overflow: 'hidden',
-        background: 'radial-gradient(circle at 50% 24%, #1C2538 0%, #0C111C 68%, #070A12 100%)',
+        background: isAcoustic
+          ? 'radial-gradient(circle at 75% 22%, #59554E 0%, #2E2B27 42%, #171513 78%, #0C0B0A 100%)'
+          : 'radial-gradient(circle at 50% 24%, #1C2538 0%, #0C111C 68%, #070A12 100%)',
         border: recordingMode ? 'none' : '1px solid #2A3854',
         boxShadow: '0 22px 60px rgba(0,0,0,0.55)',
         userSelect: 'none',
@@ -304,14 +336,24 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
           <svg width="1280" height="290" viewBox="0 0 1280 290" style={{ overflow: 'visible' }}>
             <defs>
               <linearGradient id="rosewoodGrad3d" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#3B2316" />
-                <stop offset="50%" stopColor="#26150D" />
+                <stop offset="0%" stopColor={isAcoustic ? '#4A2B18' : '#3B2316'} />
+                <stop offset="50%" stopColor={isAcoustic ? '#2F190D' : '#26150D'} />
                 <stop offset="100%" stopColor="#1A0E08" />
               </linearGradient>
               <linearGradient id="bodyWoodGrad3d" x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#8C562B" />
                 <stop offset="60%" stopColor="#5A3316" />
                 <stop offset="100%" stopColor="#2E190B" />
+              </linearGradient>
+              <linearGradient id="spruceTopGrad3d" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#F2CE8A" />
+                <stop offset="45%" stopColor="#DFB164" />
+                <stop offset="100%" stopColor="#B8833A" />
+              </linearGradient>
+              <linearGradient id="tortoiseGrad3d" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#6B1D12" />
+                <stop offset="50%" stopColor="#3E0F09" />
+                <stop offset="100%" stopColor="#1E0704" />
               </linearGradient>
               <filter id="orangeGlow3d" x="-60%" y="-60%" width="220%" height="220%">
                 <feGaussianBlur stdDeviation="5" result="blur" />
@@ -322,17 +364,81 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
               </filter>
             </defs>
 
-            {/* Acoustic guitar body silhouette */}
-            <path
-              d={`M ${FRET_X[13] - 12} ${FB_TOP - 28}
-                  Q ${FRET_X[15] + 40} ${FB_TOP - 150} ${FRET_X[19] + 220} ${FB_TOP - 110}
-                  L ${FRET_X[19] + 260} ${FB_TOP + FB_HEIGHT + 210}
-                  Q ${FRET_X[15] + 40} ${FB_TOP + FB_HEIGHT + 165} ${FRET_X[13] - 12} ${FB_TOP + FB_HEIGHT + 28} Z`}
-              fill="url(#bodyWoodGrad3d)"
-              stroke="#E9C897"
-              strokeWidth="3"
-              opacity="0.92"
-            />
+            {/* Acoustic Cutaway Body (Image 2 style: spruce top, soundhole rosette, tortoiseshell pickguard) */}
+            {isAcoustic ? (
+              <g transform={`translate(${FB_X0 * 2 + FB_WIDTH}, 0) scale(-1, 1)`}>
+                {/* Spruce cutaway acoustic body extending at high-fret end (which flips to lower-left) */}
+                <path
+                  d={`M ${FRET_X[14]} ${FB_TOP - 22}
+                      C ${FRET_X[15] + 20} ${FB_TOP - 150}, ${FRET_X[17] + 60} ${FB_TOP - 240}, ${FRET_X[19] + 190} ${FB_TOP - 230}
+                      L ${FRET_X[19] + 460} ${FB_TOP - 210}
+                      L ${FRET_X[19] + 460} ${FB_TOP + FB_HEIGHT + 300}
+                      L ${FRET_X[19] + 180} ${FB_TOP + FB_HEIGHT + 280}
+                      C ${FRET_X[16] + 40} ${FB_TOP + FB_HEIGHT + 250}, ${FRET_X[15] - 10} ${FB_TOP + FB_HEIGHT + 120}, ${FRET_X[14] + 20} ${FB_TOP + FB_HEIGHT + 40}
+                      Q ${FRET_X[14] + 60} ${FB_TOP + FB_HEIGHT + 10} ${FRET_X[14]} ${FB_TOP + FB_HEIGHT + 4} Z`}
+                  fill="url(#spruceTopGrad3d)"
+                  stroke="#E8CFA0"
+                  strokeWidth="5"
+                />
+                {/* Tortoiseshell Pickguard on lower bout */}
+                <path
+                  d={`M ${FRET_X[19] + 40} ${FB_TOP + FB_HEIGHT - 10}
+                      Q ${FRET_X[19] + 150} ${FB_TOP + FB_HEIGHT + 15} ${FRET_X[19] + 230} ${FB_TOP + FB_HEIGHT + 145}
+                      Q ${FRET_X[19] + 130} ${FB_TOP + FB_HEIGHT + 195} ${FRET_X[19] + 35} ${FB_TOP + FB_HEIGHT + 120} Z`}
+                  fill="url(#tortoiseGrad3d)"
+                  stroke="#7D291C"
+                  strokeWidth="2"
+                  opacity="0.92"
+                />
+                {/* Soundhole & Concentric Rosette */}
+                <circle
+                  cx={FRET_X[19] + 135}
+                  cy={FB_TOP + FB_HEIGHT / 2}
+                  r={126}
+                  fill="#120B07"
+                  stroke="#3D2616"
+                  strokeWidth="12"
+                />
+                <circle
+                  cx={FRET_X[19] + 135}
+                  cy={FB_TOP + FB_HEIGHT / 2}
+                  r={142}
+                  fill="none"
+                  stroke="#EED9AF"
+                  strokeWidth="3"
+                />
+                <circle
+                  cx={FRET_X[19] + 135}
+                  cy={FB_TOP + FB_HEIGHT / 2}
+                  r={150}
+                  fill="none"
+                  stroke="#3D2616"
+                  strokeWidth="4"
+                />
+                {/* Headstock silhouette at nut end */}
+                <path
+                  d={`M ${FB_X0 - 6} ${FB_TOP - 4} L ${FB_X0 - 150} ${FB_TOP - 22} L ${FB_X0 - 150} ${FB_TOP + FB_HEIGHT + 22} L ${FB_X0 - 6} ${FB_TOP + FB_HEIGHT + 4} Z`}
+                  fill="#1D120C"
+                  stroke="#4A3222"
+                  strokeWidth="2"
+                />
+              </g>
+            ) : (
+              /* Electric guitar cutaway silhouette */
+              <path
+                d={`M ${FRET_X[13] - 12} ${FB_TOP - 28}
+                    Q ${FRET_X[15] + 40} ${FB_TOP - 150} ${FRET_X[19] + 220} ${FB_TOP - 110}
+                    L ${FRET_X[19] + 260} ${FB_TOP + FB_HEIGHT + 210}
+                    Q ${FRET_X[15] + 40} ${FB_TOP + FB_HEIGHT + 165} ${FRET_X[13] - 12} ${FB_TOP + FB_HEIGHT + 28} Z`}
+                fill="url(#bodyWoodGrad3d)"
+                stroke="#E9C897"
+                strokeWidth="3"
+                opacity="0.92"
+              />
+            )}
+
+            {/* Neck, frets, inlays, strings, trails, and notes (mirrored horizontally for Acoustic Cutaway so nut is top-right & body is lower-left!) */}
+            <g transform={isAcoustic ? `translate(${FB_X0 * 2 + FB_WIDTH}, 0) scale(-1, 1)` : undefined}>
 
             {/* Rosewood neck with ivory binding */}
             <rect
@@ -363,18 +469,20 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
                     strokeWidth={2.5}
                     opacity={0.85}
                   />
-                  {INLAY_FRETS.includes(fretNum) && (
-                    <text
-                      x={getFretCenterX(fretNum)}
-                      y={FB_TOP - 12}
-                      textAnchor="middle"
-                      fontSize="16"
-                      fontWeight="700"
-                      fill="#9CC1FF"
-                      opacity={0.8}
-                    >
-                      {fretNum}
-                    </text>
+                  {(isAcoustic || INLAY_FRETS.includes(fretNum)) && (
+                    <g transform={isAcoustic ? `translate(${getFretCenterX(fretNum)}, ${FB_TOP - 14}) scale(-1, 1)` : undefined}>
+                      <text
+                        x={isAcoustic ? 0 : getFretCenterX(fretNum)}
+                        y={isAcoustic ? 0 : FB_TOP - 12}
+                        textAnchor="middle"
+                        fontSize={isAcoustic ? '18' : '16'}
+                        fontWeight="800"
+                        fill={isAcoustic ? '#F8FAFC' : '#9CC1FF'}
+                        opacity={isAcoustic ? 0.92 : 0.8}
+                      >
+                        {fretNum}
+                      </text>
+                    </g>
                   )}
                 </g>
               );
@@ -472,19 +580,22 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
                     strokeWidth={isNow ? 2.8 : 1.4}
                     filter="url(#orangeGlow3d)"
                   />
-                  <text
-                    x={cx}
-                    y={cy + 5}
-                    textAnchor="middle"
-                    fontSize={isNow ? '14' : '11'}
-                    fontWeight="800"
-                    fill="#FFFFFF"
-                  >
-                    {n.fret}
-                  </text>
+                  <g transform={isAcoustic ? `translate(${cx}, ${cy}) scale(-1, 1)` : undefined}>
+                    <text
+                      x={isAcoustic ? 0 : cx}
+                      y={isAcoustic ? 5 : cy + 5}
+                      textAnchor="middle"
+                      fontSize={isNow ? '14' : '11'}
+                      fontWeight="800"
+                      fill="#FFFFFF"
+                    >
+                      {n.fret}
+                    </text>
+                  </g>
                 </g>
               );
             })}
+            </g>
           </svg>
         </div>
       </div>

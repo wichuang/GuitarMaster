@@ -12,12 +12,21 @@ export interface FretDot {
   active?: boolean;
 }
 
+export interface FretTrailArrow {
+  from: { stringIdx: number; fret: number };
+  to: { stringIdx: number; fret: number };
+  opacity: number;
+  color?: string;
+}
+
 interface HorizontalFretboardProps {
   minFret: number;
   maxFret: number;
   dots: FretDot[];
   highlightRange?: { minFret: number; maxFret: number; color: string } | null;
   connectLines?: { from: { stringIdx: number; fret: number }; to: { stringIdx: number; fret: number }; color: string }[];
+  trailArrows?: FretTrailArrow[];
+  slidingPointer?: { stringIdx: number; fret: number; label?: string } | null;
   showStringNames?: boolean;
   onNoteClick?: (stringIdx: number, fret: number, midi: number) => void;
   compact?: boolean;
@@ -29,6 +38,8 @@ export const HorizontalFretboard: React.FC<HorizontalFretboardProps> = ({
   dots,
   highlightRange,
   connectLines,
+  trailArrows,
+  slidingPointer,
   showStringNames = true,
   onNoteClick,
   compact = false,
@@ -192,6 +203,81 @@ export const HorizontalFretboard: React.FC<HorizontalFretboardProps> = ({
             />
           ))}
 
+        {/* Water-Droplet / Teardrop Comet Trails between consecutive notes */}
+        {trailArrows && trailArrows.length > 0 && (
+          <g>
+            <defs>
+              <filter id="fretTrailGlow" x="-40%" y="-40%" width="180%" height="180%">
+                <feGaussianBlur stdDeviation="2.8" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+            {trailArrows.map((tr, idx) => {
+              if (
+                tr.from.fret < minFret ||
+                tr.from.fret > maxFret ||
+                tr.to.fret < minFret ||
+                tr.to.fret > maxFret
+              ) {
+                return null;
+              }
+              const x1 = fretCenterX(tr.from.fret);
+              const y1 = stringY(tr.from.stringIdx);
+              const x2 = fretCenterX(tr.to.fret);
+              const y2 = stringY(tr.to.stringIdx);
+              const dx = x2 - x1;
+              const dy = y2 - y1;
+              const dist = Math.hypot(dx, dy);
+              if (dist < 4) return null;
+
+              const ux = dx / dist;
+              const uy = dy / dist;
+              // Perpendicular unit vector for teardrop width
+              const px = -uy;
+              const py = ux;
+
+              const trim = Math.min(dotRadius + 1, dist * 0.28);
+              const hx = x2 - ux * trim;
+              const hy = y2 - uy * trim;
+              const cx = (x1 + hx) / 2;
+              const cy = (y1 + hy) / 2 - Math.min(18, dist * 0.2);
+
+              // Tapered teardrop ribbon: narrow point at (x1, y1), swelling into a rounded droplet head at (hx, hy)
+              const headRadius = 4.6;
+              const gradId = `dropGrad-${idx}`;
+              const leftHeadX = hx + px * headRadius;
+              const leftHeadY = hy + py * headRadius;
+              const rightHeadX = hx - px * headRadius;
+              const rightHeadY = hy - py * headRadius;
+              const tipX = hx + ux * (headRadius * 1.15);
+              const tipY = hy + uy * (headRadius * 1.15);
+
+              return (
+                <g key={`tr-drop-${idx}`} opacity={tr.opacity} filter="url(#fretTrailGlow)">
+                  <defs>
+                    <linearGradient id={gradId} x1={x1} y1={y1} x2={hx} y2={hy} gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stopColor={tr.color || '#38BDF8'} stopOpacity="0.06" />
+                      <stop offset="60%" stopColor={tr.color || '#7DD3FC'} stopOpacity="0.62" />
+                      <stop offset="100%" stopColor="#E0F2FE" stopOpacity="0.96" />
+                    </linearGradient>
+                  </defs>
+                  {/* Tapered liquid teardrop body */}
+                  <path
+                    d={`M ${x1} ${y1} Q ${cx + px * 1.8} ${cy + py * 1.8} ${leftHeadX} ${leftHeadY} Q ${tipX} ${tipY} ${rightHeadX} ${rightHeadY} Q ${cx - px * 1.8} ${cy - py * 1.8} ${x1} ${y1} Z`}
+                    fill={`url(#${gradId})`}
+                  />
+                  {/* Luminous water droplet head + specular highlight */}
+                  <circle cx={hx} cy={hy} r={headRadius * 0.78} fill="#BAE6FD" opacity={0.9} />
+                  <circle cx={hx - ux * 1.2 + px * 1.2} cy={hy - uy * 1.2 + py * 1.2} r={1.4} fill="#FFFFFF" />
+                </g>
+              );
+            })}
+          </g>
+        )}
+
         {/* Note Dots */}
         {dots.map((dot, idx) => {
           if (dot.fret < minFret || dot.fret > maxFret) return null;
@@ -231,6 +317,46 @@ export const HorizontalFretboard: React.FC<HorizontalFretboardProps> = ({
             </g>
           );
         })}
+
+        {/* Smoothly Sliding Active Note Pointer (glides from note to note like 3D guitar) */}
+        {slidingPointer && slidingPointer.fret >= minFret && slidingPointer.fret <= maxFret && (
+          <g
+            style={{
+              transform: `translate(${fretCenterX(slidingPointer.fret)}px, ${stringY(slidingPointer.stringIdx)}px)`,
+              transition: 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1)',
+              pointerEvents: 'none',
+            }}
+          >
+            <circle
+              cx={0}
+              cy={0}
+              r={dotRadius + 5}
+              fill="rgba(56, 189, 248, 0.22)"
+              stroke="#38BDF8"
+              strokeWidth={2}
+            />
+            <circle
+              cx={0}
+              cy={0}
+              r={dotRadius + 1}
+              fill="#2B6BF3"
+              stroke="#BAE6FD"
+              strokeWidth={2}
+            />
+            {slidingPointer.label && (
+              <text
+                x={0}
+                y={3.5}
+                textAnchor="middle"
+                fontSize="10.5"
+                fontWeight="800"
+                fill="#FFFFFF"
+              >
+                {slidingPointer.label}
+              </text>
+            )}
+          </g>
+        )}
       </svg>
     </div>
   );

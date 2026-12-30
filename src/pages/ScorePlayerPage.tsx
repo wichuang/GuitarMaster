@@ -6,13 +6,11 @@ import {
   Rewind,
   FastForward,
   Repeat,
-  Sparkles,
   Upload,
   Star,
   Download,
   Video,
   Drum,
-  ChevronDown,
   X,
   Guitar,
   Box,
@@ -24,6 +22,7 @@ import {
   UnifiedNote,
   UnifiedScore,
   exportScoreToAsciiTab,
+  findNearestBarreVoicing,
   parseImportedScore,
 } from '../score/unifiedScore';
 import {
@@ -41,10 +40,11 @@ import { ScoreHudCard } from '../components/ScoreHudCard';
 import { LiveFretboardView } from '../components/LiveFretboardView';
 import {
   DEFAULT_3D_SETTINGS,
+  PRESET_3D_ACOUSTIC,
+  PRESET_3D_ELECTRIC,
   ThreeDFretboardView,
   ThreeDSettings,
 } from '../components/ThreeDFretboardView';
-import { AiTranscribeModal } from '../components/AiTranscribeModal';
 import { FavoriteItem } from '../components/MenuModal';
 
 const SPEEDS = [0.5, 0.75, 1.0, 1.25];
@@ -53,12 +53,14 @@ interface ScorePlayerPageProps {
   onSaveFavorite: (title: string, detail: string, data?: Record<string, unknown>) => void;
   showToast: (msg: string) => void;
   restoreFavorite?: { fav: FavoriteItem; nonce: number } | null;
+  externalScore?: { score: UnifiedScore; nonce: number } | null;
 }
 
 export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
   onSaveFavorite,
   showToast,
   restoreFavorite,
+  externalScore,
 }) => {
   const [viewMode, setViewMode] = useState<'live' | '3d'>('live');
   const [score, setScore] = useState<UnifiedScore>(BUILTIN_SCORES[0]);
@@ -84,7 +86,6 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
   const [recordingMode, setRecordingMode] = useState<boolean>(false);
 
   // Modals
-  const [showAiModal, setShowAiModal] = useState<boolean>(false);
   const [showImportModal, setShowImportModal] = useState<boolean>(false);
   const [showMixerModal, setShowMixerModal] = useState<boolean>(false);
   const [importFormat, setImportFormat] = useState<'auto' | 'tab' | 'staff' | 'jianpu' | 'json'>('auto');
@@ -107,6 +108,21 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
     audioEngine.guitarVolume = guitarVol / 100;
     audioEngine.drumVolume = drumVol / 100;
   }, [guitarVol, drumVol]);
+
+  // Load score transferred from ScoreRecognitionPage
+  useEffect(() => {
+    if (!externalScore?.score) return;
+    setIsPlaying(false);
+    setScore(externalScore.score);
+    setTimeSig(externalScore.score.timeSig || '4/4');
+    setThreeDSettings((prev) => ({
+      ...prev,
+      watermarkText: `${externalScore.score.title} · GuitarMaster`,
+    }));
+    setCurrentTime(0);
+    timeRef.current = 0;
+    triggeredNotesRef.current.clear();
+  }, [externalScore?.nonce]);
 
   // Restore saved score favorite
   useEffect(() => {
@@ -159,7 +175,7 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
     lastDrumStepRef.current = -1;
   };
 
-  // Derive activeChord, nextChord, activeNote for HUD & Views
+  // Derive activeChord (with nearest barre voicing to nearby melody notes!), nextChord, activeNote
   const { activeChord, nextChord, activeNote } = useMemo(() => {
     let curChord: UnifiedChord | null = null;
     let nxtChord: UnifiedChord | null = null;
@@ -181,6 +197,26 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
         break;
       }
     }
+
+    // Pick the barre/closed chord voicing closest to the melody notes in this chord's window
+    if (curChord) {
+      const cStart = curChord.time;
+      const cEnd = nxtChord ? nxtChord.time : score.duration;
+      const windowNotes = score.notes.filter(
+        (n) => n.time >= cStart - 0.1 && n.time <= cEnd + 0.1 && n.fret > 0
+      );
+      const targetFret =
+        windowNotes.length > 0
+          ? windowNotes.reduce((sum, n) => sum + n.fret, 0) / windowNotes.length
+          : curNote && curNote.fret > 0
+          ? curNote.fret
+          : 5;
+      const nearest = findNearestBarreVoicing(curChord.rootSemitone, curChord.quality, targetFret);
+      if (nearest) {
+        curChord = { ...curChord, frets: [...nearest.frets] };
+      }
+    }
+
     return { activeChord: curChord, nextChord: nxtChord, activeNote: curNote };
   }, [score, currentTime]);
 
@@ -264,10 +300,16 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
               else break;
             }
             if (chordForStep) {
-              const voicing = getChordVoicings(chordForStep.rootSemitone, chordForStep.quality, [
-                'open',
-                'barre',
-              ])[0];
+              const nearbyNotes = score.notes.filter(
+                (n) => Math.abs(n.time - nextT) <= 1.5 && n.fret > 0
+              );
+              const avgFret =
+                nearbyNotes.length > 0
+                  ? nearbyNotes.reduce((a, b) => a + b.fret, 0) / nearbyNotes.length
+                  : 5;
+              const voicing =
+                findNearestBarreVoicing(chordForStep.rootSemitone, chordForStep.quality, avgFret) ||
+                getChordVoicings(chordForStep.rootSemitone, chordForStep.quality, ['barre', 'open'])[0];
               if (voicing) {
                 audioEngine.strumChord(
                   voicingToMidiNotes(voicing),
@@ -365,7 +407,7 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
             onClick={() => setViewMode('3d')}
           >
             <Box size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-            3D 直式吉他
+            3D 吉他
           </button>
         </div>
 
@@ -390,9 +432,6 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
             )}
           </select>
 
-          <button className="btn btn-primary btn-sm" onClick={() => setShowAiModal(true)}>
-            <Sparkles size={13} /> AI 辨識
-          </button>
           <button className="btn btn-sm btn-outline-active" onClick={() => setShowImportModal(true)}>
             <Upload size={13} /> 匯入樂譜
           </button>
@@ -616,13 +655,13 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))',
-            gap: 14,
+            gridTemplateColumns: 'minmax(0, 1.65fr) minmax(240px, 280px)',
+            gap: 12,
             alignItems: 'start',
           }}
         >
-          {/* 9:16 3D Perspective Stage */}
-          <div className="card" style={{ padding: 12 }}>
+          {/* Large 3D Perspective Guitar Stage */}
+          <div className="card" style={{ padding: 10 }}>
             <ThreeDFretboardView
               score={score}
               currentTime={currentTime}
@@ -637,16 +676,47 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
             />
           </div>
 
-          {/* 3D-Only Perspective & Stage Parameters (ONLY visible in 3D mode!) */}
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {/* Compact 3D-Only Perspective & Stage Parameters (narrower panel so guitar is much bigger!) */}
+          <div className="card card-tight" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 14.5, fontWeight: 700, color: '#9CC1FF' }}>3D 透視指板角度與舞台</span>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: '#9CC1FF' }}>3D 吉他與舞台設定</span>
               <button
                 className="btn btn-sm"
-                onClick={() => setThreeDSettings({ ...DEFAULT_3D_SETTINGS })}
+                style={{ padding: '0 8px', height: 26, fontSize: 11.5 }}
+                onClick={() =>
+                  setThreeDSettings((prev) => ({
+                    ...prev,
+                    ...(prev.guitarStyle === 'acoustic-cutaway' ? PRESET_3D_ACOUSTIC : PRESET_3D_ELECTRIC),
+                  }))
+                }
               >
-                <RotateCcw size={12} /> 重設角度
+                <RotateCcw size={11} /> 重設
               </button>
+            </div>
+
+            {/* Guitar Appearance Style Switch: Electric Left vs Acoustic Left (Image 2) */}
+            <div>
+              <div className="field-label">吉他外觀與方向</div>
+              <div className="segmented">
+                <button
+                  className={`segmented-btn ${threeDSettings.guitarStyle === 'electric-left' ? 'active-blue' : ''}`}
+                  style={{ fontSize: 12, padding: '6px 4px' }}
+                  onClick={() =>
+                    setThreeDSettings((prev) => ({ ...prev, ...PRESET_3D_ELECTRIC }))
+                  }
+                >
+                  電吉他左向
+                </button>
+                <button
+                  className={`segmented-btn ${threeDSettings.guitarStyle === 'acoustic-cutaway' ? 'active-blue' : ''}`}
+                  style={{ fontSize: 12, padding: '6px 4px' }}
+                  onClick={() =>
+                    setThreeDSettings((prev) => ({ ...prev, ...PRESET_3D_ACOUSTIC }))
+                  }
+                >
+                  木吉他左向
+                </button>
+              </div>
             </div>
 
             <label className="check-label" style={{ justifyContent: 'space-between' }}>
@@ -664,17 +734,17 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
               [
                 ['perspective', '透視深度', 500, 1400, 10, 'px'],
                 ['rotateX', '俯仰角 (X)', 0, 60, 1, '°'],
-                ['rotateZ', '斜轉角 (Z)', -20, 75, 1, '°'],
-                ['scale', '縮放比例', 0.65, 1.5, 0.02, 'x'],
-                ['offsetX', '水平偏移', -220, 220, 4, 'px'],
-                ['offsetY', '垂直偏移', -120, 220, 4, 'px'],
+                ['rotateZ', '斜轉角 (Z)', -80, 75, 1, '°'],
+                ['scale', '縮放比例', 0.65, 1.6, 0.02, 'x'],
+                ['offsetX', '水平偏移', -240, 240, 4, 'px'],
+                ['offsetY', '垂直偏移', -120, 260, 4, 'px'],
               ] as const
             ).map(([key, label, min, max, step, unit]) => (
               <div
                 key={key}
-                style={{ display: 'grid', gridTemplateColumns: '86px 1fr 52px', alignItems: 'center', gap: 8 }}
+                style={{ display: 'grid', gridTemplateColumns: '68px 1fr 44px', alignItems: 'center', gap: 6 }}
               >
-                <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{label}</span>
+                <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>{label}</span>
                 <input
                   type="range"
                   min={min}
@@ -686,7 +756,7 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
                   }
                   className="slider"
                 />
-                <span style={{ fontSize: 12, textAlign: 'right', fontFamily: 'ui-monospace, monospace' }}>
+                <span style={{ fontSize: 11, textAlign: 'right', fontFamily: 'ui-monospace, monospace' }}>
                   {key === 'scale' ? threeDSettings[key].toFixed(2) : threeDSettings[key]}
                   {unit}
                 </span>
@@ -757,14 +827,6 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
           </div>
         </div>
       )}
-
-      {/* AI Transcribe Modal */}
-      <AiTranscribeModal
-        isOpen={showAiModal}
-        onClose={() => setShowAiModal(false)}
-        onScoreReady={loadScore}
-        showToast={showToast}
-      />
 
       {/* Multi-format Score Import Modal */}
       {showImportModal && (

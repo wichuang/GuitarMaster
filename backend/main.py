@@ -550,3 +550,8 @@ async def analyze_upload(
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"辨識過程發生錯誤：{exc}")
+
+
+from extra_routes import router as extra_router  # noqa: E402
+
+app.include_router(extra_router)

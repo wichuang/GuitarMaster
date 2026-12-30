@@ -4,6 +4,7 @@ import {
   Menu,
   Music,
   PlayCircle,
+  Sparkles,
   Star,
   BookOpen,
   Grid,
@@ -15,7 +16,9 @@ import {
   Timer,
   Sliders,
 } from 'lucide-react';
+import { ScoreRecognitionPage } from './pages/ScoreRecognitionPage';
 import { ScorePlayerPage } from './pages/ScorePlayerPage';
+import { UnifiedScore } from './score/unifiedScore';
 import { ProgressionPage } from './pages/ProgressionPage';
 import { FavoritesPage } from './pages/FavoritesPage';
 import { PracticePage } from './pages/PracticePage';
@@ -31,6 +34,7 @@ import { MenuModal, FavoriteItem } from './components/MenuModal';
 import { audioEngine } from './audio/audioEngine';
 
 export type PageId =
+  | 'recognize'
   | 'score'
   | 'progression'
   | 'favorites'
@@ -45,7 +49,24 @@ export type PageId =
   | 'tuner';
 
 // Strictly ordered according to user screenshots 01..13
-const NAV_ITEMS: { id: PageId; label: string; icon: React.ReactNode }[] = [
+function isLocalRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname;
+  return (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h === '::1' ||
+    h.endsWith('.local') ||
+    /^192\.168\./.test(h) ||
+    /^10\./.test(h) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(h)
+  );
+}
+
+const IS_LOCAL_HOST = isLocalRuntime();
+
+const ALL_NAV_ITEMS: { id: PageId; label: string; icon: React.ReactNode; localOnly?: boolean }[] = [
+  { id: 'recognize', label: '樂譜辨識', icon: <Sparkles size={16} />, localOnly: true },
   { id: 'score', label: '樂譜演奏', icon: <PlayCircle size={16} /> },
   { id: 'progression', label: '和弦進行', icon: <Music size={16} /> },
   { id: 'favorites', label: '收藏', icon: <Star size={16} /> },
@@ -60,10 +81,13 @@ const NAV_ITEMS: { id: PageId; label: string; icon: React.ReactNode }[] = [
   { id: 'tuner', label: '調音器', icon: <Sliders size={16} /> },
 ];
 
+const NAV_ITEMS = ALL_NAV_ITEMS.filter((item) => !item.localOnly || IS_LOCAL_HOST);
+
 const FAVORITES_KEY = 'guitar-master-favorites-v1';
 
 export default function App() {
-  const [activePage, setActivePage] = useState<PageId>('score');
+  const [activePage, setActivePage] = useState<PageId>(IS_LOCAL_HOST ? 'recognize' : 'score');
+  const [transferredScore, setTransferredScore] = useState<{ score: UnifiedScore; nonce: number } | null>(null);
   const [switcherOpen, setSwitcherOpen] = useState<boolean>(false);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -304,11 +328,24 @@ export default function App() {
 
         {/* Active Page Content */}
         <main className="page-container">
+          {activePage === 'recognize' && IS_LOCAL_HOST && (
+            <ScoreRecognitionPage
+              onSendToPlayer={(nextScore) => {
+                setTransferredScore({ score: nextScore, nonce: Date.now() });
+                setActivePage('score');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                showToast(`已送至「樂譜演奏」：${nextScore.title}`);
+              }}
+              onSaveFavorite={handleSaveFavorite}
+              showToast={showToast}
+            />
+          )}
           {activePage === 'score' && (
             <ScorePlayerPage
               onSaveFavorite={handleSaveFavorite}
               showToast={showToast}
               restoreFavorite={pendingFavorite?.fav.pageId === 'score' ? pendingFavorite : null}
+              externalScore={transferredScore}
             />
           )}
           {activePage === 'progression' && (

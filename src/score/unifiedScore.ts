@@ -1,3 +1,4 @@
+import type { AINoteSongV1, SongMeasure } from './legacy/lib/scoreBridge';
 import {
   ChordQuality,
   CHORD_QUALITY_SUFFIX,
@@ -6,7 +7,7 @@ import {
   STANDARD_TUNING_MIDI,
   semitoneToNote,
 } from '../music/theory';
-import { getChordVoicings } from '../music/chords';
+import { ChordVoicing, getChordVoicings } from '../music/chords';
 // @ts-ignore - JS parser modules ported from Guitar-Tab-3D-Player
 import {
   parseAsciiTab,
@@ -32,6 +33,8 @@ export interface UnifiedNote {
   finger?: number;
   technique?: ScoreTechnique;
   isLead?: boolean;
+  lyric?: string;
+  lyric2?: string;
 }
 
 export interface UnifiedChord {
@@ -55,6 +58,7 @@ export interface UnifiedScore {
   mediaUrl?: string;
   chords: UnifiedChord[];
   notes: UnifiedNote[];
+  rawAINote?: AINoteSongV1;
 }
 
 export function parseChordLabel(symbol: string): {
@@ -75,6 +79,30 @@ export function parseChordLabel(symbol: string): {
   if (suf === 'm' || suf === 'min') return { rootSemitone: root, quality: 'min' };
   if (suf === 'M7') return { rootSemitone: root, quality: 'maj7' };
   return { rootSemitone: root, quality: 'maj' };
+}
+
+export function findNearestBarreVoicing(
+  rootSemitone: number,
+  quality: ChordQuality,
+  targetFret: number
+): ChordVoicing | null {
+  const barreList = getChordVoicings(rootSemitone, quality, ['barre']);
+  const allList = getChordVoicings(rootSemitone, quality, ['barre', 'open']);
+  const pool = targetFret >= 3 && barreList.length > 0 ? barreList : allList;
+  if (pool.length === 0) return null;
+
+  let best = pool[0];
+  let bestDist = Infinity;
+  for (const v of pool) {
+    const played = v.frets.filter((f) => f > 0);
+    const avgFret = played.length > 0 ? played.reduce((a, b) => a + b, 0) / played.length : 0;
+    const dist = Math.abs(avgFret - targetFret);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = v;
+    }
+  }
+  return best;
 }
 
 export function suggestFinger(fret: number, minWindowFret = 1): number {
@@ -255,13 +283,50 @@ export function parseImportedScore(
 ): UnifiedScore {
   const resolved = format === 'auto' ? detectScoreFormat(filename, text) : format;
   if (resolved === 'json') {
+    let rawJsonObj: Record<string, unknown> | null = null;
+    try {
+      rawJsonObj = JSON.parse(text);
+    } catch {
+      rawJsonObj = null;
+    }
+
     const parsed = parseEcosystemJson(text) as {
       format?: string;
       formatLabel?: string;
       song?: Parameters<typeof normalizeLegacyRawScore>[0];
     };
     const songObj = parsed?.song || (parsed as unknown as Parameters<typeof normalizeLegacyRawScore>[0]);
-    return normalizeLegacyRawScore(songObj, `匯入 JSON · ${parsed?.formatLabel || parsed?.format || 'json'}`);
+    const normalized = normalizeLegacyRawScore(
+      songObj,
+      `匯入 JSON · ${parsed?.formatLabel || parsed?.format || 'json'}`
+    );
+
+    // Preserve full AINoteSongV1 (including lyrics, dual-line lyrics, sections, roadmap, chordLibrary!)
+    if (rawJsonObj && rawJsonObj.schemaVersion === 'ainote-song-v1' && Array.isArray(rawJsonObj.sections)) {
+      const ainote = rawJsonObj as unknown as AINoteSongV1;
+      normalized.rawAINote = ainote;
+      if (ainote.meta?.artist) normalized.subtitle = ainote.meta.artist;
+      if (ainote.meta?.key) normalized.keyName = ainote.meta.key;
+
+      // Also copy per-note lyrics onto UnifiedNote in order for the inline editor
+      const flatLyrics: { lyric?: string; lyric2?: string }[] = [];
+      for (const sec of ainote.sections) {
+        for (const m of sec.measures || []) {
+          for (const ev of m.events || []) {
+            if (ev.type === 'note') {
+              flatLyrics.push({ lyric: ev.lyric, lyric2: ev.lyric2 });
+            }
+          }
+        }
+      }
+      normalized.notes = normalized.notes.map((n, idx) => ({
+        ...n,
+        lyric: flatLyrics[idx]?.lyric || n.lyric,
+        lyric2: flatLyrics[idx]?.lyric2 || n.lyric2,
+      }));
+    }
+
+    return normalized;
   }
   if (resolved === 'tab') {
     const parsed = parseAsciiTab(text, { bpm: defaultBpm, title: filename || '六線譜匯入' });
@@ -303,4 +368,117 @@ export function exportScoreToAsciiTab(score: UnifiedScore): string {
     }
   });
   return `${score.title} (${score.bpm} BPM · ${score.keyName})\n\n${lines.map((l) => `${l}|`).join('\n')}`;
+}
+
+const SEMI_TO_JP: { jianpu: number; accidental: '' | '#' | 'b' }[] = [
+  { jianpu: 1, accidental: '' },
+  { jianpu: 1, accidental: '#' },
+  { jianpu: 2, accidental: '' },
+  { jianpu: 3, accidental: 'b' },
+  { jianpu: 3, accidental: '' },
+  { jianpu: 4, accidental: '' },
+  { jianpu: 4, accidental: '#' },
+  { jianpu: 5, accidental: '' },
+  { jianpu: 5, accidental: '#' },
+  { jianpu: 6, accidental: '' },
+  { jianpu: 7, accidental: 'b' },
+  { jianpu: 7, accidental: '' },
+];
+
+/**
+ * Converts GuitarMaster's UnifiedScore into AINoteSongV1 so it can be rendered
+ * with AINotes' Classic Band PDF Score exporter (新樂譜 / 滾石出版風格).
+ */
+export function unifiedScoreToAINoteV1(score: UnifiedScore): AINoteSongV1 {
+  // If this score came from a full AINoteSongV1 (with lyrics, sections, roadmap, etc.),
+  // preserve all original lyrics & structure while syncing edited metadata!
+  if (score.rawAINote) {
+    return {
+      ...score.rawAINote,
+      meta: {
+        ...score.rawAINote.meta,
+        title: score.title,
+        artist: score.subtitle || score.rawAINote.meta.artist,
+        key: score.keyName || score.rawAINote.meta.key,
+        tempo: score.bpm,
+        defaultTimeSignature: score.timeSig,
+      },
+    };
+  }
+
+  const beatsPerBar = score.timeSig === '3/4' ? 3 : score.timeSig === '6/8' ? 6 : 4;
+  const secPerBeat = 60 / Math.max(30, score.bpm);
+  const barSec = secPerBeat * beatsPerBar;
+  const totalBars = Math.max(1, Math.min(200, Math.ceil(score.duration / barSec)));
+  const keyPc = parseChordLabel(score.keyName || 'C').rootSemitone;
+
+  const measures: SongMeasure[] = [];
+  for (let mIdx = 0; mIdx < totalBars; mIdx++) {
+    const mStart = mIdx * barSec;
+    const mEnd = (mIdx + 1) * barSec;
+
+    const mChords = score.chords
+      .filter((c) => c.time >= mStart - 0.05 && c.time < mEnd - 0.05)
+      .map((c) => ({
+        atBeat: Math.max(0, Math.round(((c.time - mStart) / secPerBeat) * 4) / 4),
+        symbol: c.symbol,
+      }));
+
+    if (mChords.length === 0 && mIdx === 0 && score.chords[0]) {
+      mChords.push({ atBeat: 0, symbol: score.chords[0].symbol });
+    }
+
+    const mEvents = score.notes
+      .filter((n) => n.time >= mStart - 0.04 && n.time < mEnd - 0.04)
+      .map((n) => {
+        const diff = n.midi - (60 + keyPc);
+        const rel = ((diff % 12) + 12) % 12;
+        const octave = Math.floor(diff / 12);
+        const jp = SEMI_TO_JP[rel] || { jianpu: 1, accidental: '' as const };
+        const noteName = `${NOTE_NAMES_SHARP[n.midi % 12]}${Math.floor(n.midi / 12) - 1}`;
+        return {
+          type: 'note' as const,
+          jianpu: jp.jianpu,
+          octave,
+          accidental: jp.accidental,
+          display: `${jp.accidental}${jp.jianpu}`,
+          noteName,
+          midiNote: n.midi,
+          startBeat: Math.max(0, Math.round(((n.time - mStart) / secPerBeat) * 4) / 4),
+          durationBeats: Math.max(0.25, Math.round((n.duration / secPerBeat) * 4) / 4),
+          lyric: n.lyric,
+          lyric2: n.lyric2,
+          tab: { string: n.stringNum, fret: n.fret },
+          leadTab: { string: n.stringNum, fret: n.fret },
+        };
+      });
+
+    measures.push({
+      measure: mIdx + 1,
+      timeSignature: score.timeSig,
+      chords: mChords,
+      events: mEvents,
+    });
+  }
+
+  return {
+    schemaVersion: 'ainote-song-v1',
+    meta: {
+      title: score.title,
+      artist: score.subtitle || 'GuitarMaster',
+      key: score.keyName || 'C',
+      tempo: score.bpm,
+      defaultTimeSignature: score.timeSig,
+      capoForOriginal: 0,
+    },
+    roadmap: [{ sectionId: 'main' }],
+    chordLibrary: {},
+    sections: [
+      {
+        id: 'main',
+        label: 'Main',
+        measures,
+      },
+    ],
+  };
 }
