@@ -5,35 +5,27 @@ import {
   UnifiedChord,
   fingerNameZh,
   techniqueNameZh,
-  formatScoreTime,
 } from '../score/unifiedScore';
 
 interface ScoreHudCardProps {
   score: UnifiedScore;
-  currentTime: number;
   activeChord: UnifiedChord | null;
   nextChord: UnifiedChord | null;
   activeNote: UnifiedNote | null;
   playbackRate: number;
   onCycleSpeed: () => void;
-  onSeek: (time: number) => void;
 }
 
 export const ScoreHudCard: React.FC<ScoreHudCardProps> = ({
   score,
-  currentTime,
   activeChord,
   nextChord,
   activeNote,
   playbackRate,
   onCycleSpeed,
-  onSeek,
 }) => {
   const beatsPerBar = score.timeSig === '3/4' ? 3 : score.timeSig === '6/8' ? 6 : 4;
   const secPerBeat = 60 / Math.max(30, score.bpm);
-  const totalBeats = currentTime / secPerBeat;
-  const currentBar = Math.floor(totalBeats / beatsPerBar) + 1;
-  const currentBeatInBar = Math.floor(totalBeats % beatsPerBar);
   const totalBars = Math.max(1, Math.ceil(score.duration / (secPerBeat * beatsPerBar)));
 
   const fretsText = activeChord?.frets
@@ -198,47 +190,6 @@ export const ScoreHudCard: React.FC<ScoreHudCardProps> = ({
         >
           {speedLabel}
         </button>
-      </div>
-
-      {/* Beat Dots + Bar + Timecode + Scrubber */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <strong style={{ color: '#E8EEF8' }}>{score.timeSig}</strong>
-            <div style={{ display: 'flex', gap: 5 }}>
-              {Array.from({ length: beatsPerBar }).map((_, b) => (
-                <span
-                  key={b}
-                  style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: 999,
-                    background: b === currentBeatInBar ? '#F5C953' : '#2C3A52',
-                    boxShadow: b === currentBeatInBar ? '0 0 8px rgba(245, 201, 83, 0.7)' : 'none',
-                  }}
-                />
-              ))}
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 10, color: 'var(--text-secondary)', fontFamily: 'ui-monospace, monospace' }}>
-            <span style={{ color: '#E8EEF8', fontWeight: 600 }}>
-              第 {String(currentBar).padStart(2, '0')} 小節
-            </span>
-            <span>
-              {formatScoreTime(currentTime)} / {formatScoreTime(score.duration)}
-            </span>
-          </div>
-        </div>
-
-        <input
-          type="range"
-          min={0}
-          max={Math.max(0.1, score.duration)}
-          step={0.05}
-          value={Math.min(currentTime, score.duration)}
-          onChange={(e) => onSeek(Number(e.target.value))}
-          className="slider"
-        />
       </div>
     </div>
   );

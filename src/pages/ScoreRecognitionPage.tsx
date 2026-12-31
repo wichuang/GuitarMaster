@@ -39,8 +39,10 @@ import {
   type PdfScoreOptions,
 } from '../score/exportPdfScore';
 import { FullPageScoreEditor } from '../components/FullPageScoreEditor';
+import { convertScoreToTraditional } from '../utils/zhConvert';
 
 interface ScoreRecognitionPageProps {
+  isLocalHost?: boolean;
   onSendToPlayer: (score: UnifiedScore) => void;
   onSaveFavorite: (title: string, detail: string, data?: Record<string, unknown>) => void;
   showToast: (msg: string) => void;
@@ -49,11 +51,12 @@ interface ScoreRecognitionPageProps {
 type RecognitionTab = 'video' | 'ocr' | 'import' | 'export';
 
 export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
+  isLocalHost = true,
   onSendToPlayer,
   onSaveFavorite,
   showToast,
 }) => {
-  const [activeTab, setActiveTab] = useState<RecognitionTab>('video');
+  const [activeTab, setActiveTab] = useState<RecognitionTab>(isLocalHost ? 'video' : 'import');
   const [sourceCollapsed, setSourceCollapsed] = useState<boolean>(false);
   const [score, setScore] = useState<UnifiedScore>(BUILTIN_SCORES[0]);
 
@@ -83,6 +86,7 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
   const [ocrFiles, setOcrFiles] = useState<File[]>([]);
   const [ocrPreviews, setOcrPreviews] = useState<string[]>([]);
   const [ocrBpm, setOcrBpm] = useState<number>(96);
+  const [ocrAutoTrad, setOcrAutoTrad] = useState<boolean>(true);
 
   // Tab 3: External File Import state
   const [importFormat, setImportFormat] = useState<'auto' | 'tab' | 'jianpu' | 'staff' | 'json'>('auto');
@@ -95,12 +99,14 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
 
   // Tab 4: PDF Score Export state (AINotes Classic Band PDF — dark / orange / light themes)
   const [pdfTheme, setPdfTheme] = useState<'dark' | 'orange' | 'light'>('dark');
-  const [showBassCue, setShowBassCue] = useState<boolean>(true);
+  const [showBassCue, setShowBassCue] = useState<boolean>(false);
   const [singleLineLyrics, setSingleLineLyrics] = useState<boolean>(false);
   const [showTabHint, setShowTabHint] = useState<boolean>(false);
   const [includeAppendix, setIncludeAppendix] = useState<boolean>(false);
   const [maxMeasuresPerRow, setMaxMeasuresPerRow] = useState<2 | 3 | 4>(4);
-  const [chordDisplayMode, setChordDisplayMode] = useState<'both' | 'degree' | 'symbol'>('both');
+  const [chordDisplayMode, setChordDisplayMode] = useState<'both' | 'degree' | 'symbol'>('symbol');
+  const [pdfFontScale, setPdfFontScale] = useState<number>(1.0);
+  const [pdfFontFamily, setPdfFontFamily] = useState<'classic' | 'sans' | 'kaiti' | 'round' | 'mono'>('classic');
   const [previewFullscreen, setPreviewFullscreen] = useState<boolean>(false);
 
   // Shared loading / error
@@ -153,6 +159,10 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
   };
 
   useEffect(() => {
+    if (!isLocalHost) {
+      setBackendOnline(false);
+      return;
+    }
     fetch('/api/ai/health')
       .then((r) => setBackendOnline(r.ok))
       .catch(() => setBackendOnline(false));
@@ -166,7 +176,7 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
         }
       })
       .catch(() => {});
-  }, []);
+  }, [isLocalHost]);
 
   // Support Cmd+V paste image directly when on OCR tab
   useEffect(() => {
@@ -288,9 +298,14 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
       if (!rawText) throw new Error('AI 後端未回應，請確認已重啟新版 GuitarMaster 後端。');
       const parsed = JSON.parse(rawText);
       if (!res.ok) throw new Error(parsed.detail || parsed.error || `HTTP ${res.status}`);
-      const next = convertAiAnalyzeResponseToScore(parsed);
+      let next = convertAiAnalyzeResponseToScore(parsed);
+      if (ocrAutoTrad) {
+        next = convertScoreToTraditional(next).score;
+      }
       setScore(next);
-      showToast(`圖片 OCR 辨識完成：${next.title}（${next.notes.length} 音符）`);
+      showToast(
+        `圖片 OCR 辨識完成：${next.title}（${next.notes.length} 音符${ocrAutoTrad ? ' · 已自動簡轉繁' : ''}）`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '圖片 OCR 辨識失敗');
     } finally {
@@ -396,8 +411,10 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
       chordDisplayMode,
       theme: pdfTheme,
       enableAutoScroll: true,
+      fontScale: pdfFontScale,
+      fontFamily: pdfFontFamily,
     }),
-    [showBassCue, singleLineLyrics, showTabHint, includeAppendix, maxMeasuresPerRow, chordDisplayMode, pdfTheme]
+    [showBassCue, singleLineLyrics, showTabHint, includeAppendix, maxMeasuresPerRow, chordDisplayMode, pdfTheme, pdfFontScale, pdfFontFamily]
   );
 
   const printableHtml = useMemo(
@@ -440,7 +457,9 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
                 backendOnline === true ? '#5CE09B' : backendOnline === false ? '#FCA5A5' : '#9CC1FF',
             }}
           >
-            {backendOnline === true
+            {!isLocalHost
+              ? '● 雲端模式（匯入外部檔、編輯與 PDF／HTML 樂譜可用；AI 影片與 OCR 辨識僅限本機）'
+              : backendOnline === true
               ? '● 本機 AI 後端已連線 (Port 8000)'
               : backendOnline === false
               ? '● 本機 AI 後端離線（純前端匯入與 PDF 輸出仍可用）'
@@ -460,23 +479,31 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
       <div className="segmented" style={{ padding: 4 }}>
         <button
           className={`segmented-btn ${activeTab === 'video' ? 'active-blue' : ''}`}
+          disabled={!isLocalHost}
+          title={!isLocalHost ? '雲端環境暫停使用，請於本機執行以啟用 AI 影片／音檔辨識' : undefined}
+          style={!isLocalHost ? { opacity: 0.42, cursor: 'not-allowed' } : undefined}
           onClick={() => {
+            if (!isLocalHost) return;
             setActiveTab('video');
             setSourceCollapsed(false);
           }}
         >
           <Film size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-          1. 辨識影片/音檔
+          1. 辨識影片/音檔{!isLocalHost ? '（本機限定）' : ''}
         </button>
         <button
           className={`segmented-btn ${activeTab === 'ocr' ? 'active-blue' : ''}`}
+          disabled={!isLocalHost}
+          title={!isLocalHost ? '雲端環境暫停使用，請於本機執行以啟用圖片 OCR 辨識' : undefined}
+          style={!isLocalHost ? { opacity: 0.42, cursor: 'not-allowed' } : undefined}
           onClick={() => {
+            if (!isLocalHost) return;
             setActiveTab('ocr');
             setSourceCollapsed(false);
           }}
         >
           <ImageIcon size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-          2. 辨識圖片 OCR
+          2. 辨識圖片 OCR{!isLocalHost ? '（本機限定）' : ''}
         </button>
         <button
           className={`segmented-btn ${activeTab === 'import' ? 'active-blue' : ''}`}
@@ -767,7 +794,7 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
             </div>
           )}
 
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>預設 BPM</span>
               <input
@@ -778,7 +805,31 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
                 onChange={(e) => setOcrBpm(Number(e.target.value) || 96)}
               />
             </div>
-            <button className="btn btn-primary" style={{ flex: 1 }} disabled={loading} onClick={handleAnalyzeImages}>
+            <label className="check-label" style={{ whiteSpace: 'nowrap' }}>
+              <input
+                type="checkbox"
+                checked={ocrAutoTrad}
+                onChange={(e) => setOcrAutoTrad(e.target.checked)}
+              />
+              辨識後自動簡轉繁
+            </label>
+            <button
+              className="btn btn-sm btn-outline-active"
+              style={{ height: 34, whiteSpace: 'nowrap' }}
+              onClick={() => {
+                const { score: converted, changedCount } = convertScoreToTraditional(score);
+                setScore(converted);
+                showToast(
+                  changedCount > 0
+                    ? `已將曲名與歌詞轉為繁體中文（共轉換 ${changedCount} 處）`
+                    : '目前歌詞已是繁體中文（無需轉換）'
+                );
+              }}
+              title="一鍵將目前樂譜的曲名與所有歌詞從簡體轉為繁體"
+            >
+              簡體轉繁體
+            </button>
+            <button className="btn btn-primary" style={{ flex: 1, minWidth: 180 }} disabled={loading} onClick={handleAnalyzeImages}>
               {loading ? <Loader2 size={14} /> : <Sparkles size={14} />}
               {loading ? 'OCR 辨識中...' : `開始 OCR 辨識（已選 ${ocrFiles.length} 張圖片）`}
             </button>
@@ -947,7 +998,7 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <div>
               <div style={{ fontSize: 16, fontWeight: 800 }}>
-                經典樂隊簡譜 PDF（新樂譜 / 滾石出版風格）
+                GuitarMaster 樂譜
               </div>
               <div style={{ fontSize: 12, color: '#6EE7B7', marginTop: 2 }}>
                 目前檔案：{score.title} · 1={score.keyName} · {score.bpm} BPM · {score.timeSig} · {score.notes.length} 音符
@@ -1057,6 +1108,75 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
               <input type="checkbox" checked={showTabHint} onChange={(e) => setShowTabHint(e.target.checked)} />
               顯示「弦-品」把位提示
             </label>
+
+            {/* Score Font Family + Font Size Slider (auto-reflows measures per row in HTML & PDF!) */}
+            <div
+              style={{
+                gridColumn: '1 / -1',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                paddingTop: 6,
+                borderTop: '1px solid var(--border-subtle)',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                  樂譜字型
+                </span>
+                <select
+                  className="select-box"
+                  style={{ height: 30, fontSize: 12, minWidth: 150 }}
+                  value={pdfFontFamily}
+                  onChange={(e) =>
+                    setPdfFontFamily(e.target.value as 'classic' | 'sans' | 'kaiti' | 'round' | 'mono')
+                  }
+                >
+                  <option value="classic">經典出版明體（預設）</option>
+                  <option value="sans">現代清晰黑體（PingFang）</option>
+                  <option value="kaiti">手寫民謠楷體（Kaiti）</option>
+                  <option value="round">圓潤護眼圓體（Yuanti）</option>
+                  <option value="mono">等寬精準對齊（Mono）</option>
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 240px' }}>
+                <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                  字體大小（自動重排）
+                </span>
+                <input
+                  type="range"
+                  min={0.75}
+                  max={1.6}
+                  step={0.05}
+                  value={pdfFontScale}
+                  onChange={(e) => setPdfFontScale(Number(e.target.value))}
+                  className="slider"
+                  style={{ maxWidth: 220 }}
+                />
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    color: '#9CC1FF',
+                    minWidth: 42,
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {Math.round(pdfFontScale * 100)}%
+                </span>
+                {Math.abs(pdfFontScale - 1.0) > 0.01 && (
+                  <button
+                    className="btn btn-sm"
+                    style={{ height: 24, fontSize: 11.5, padding: '0 8px' }}
+                    onClick={() => setPdfFontScale(1.0)}
+                  >
+                    重設
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
           {/* Live A4 Sheet Music Preview (with built-in Auto-Scroll & Fullscreen!) */}

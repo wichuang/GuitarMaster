@@ -66,7 +66,7 @@ function isLocalRuntime(): boolean {
 const IS_LOCAL_HOST = isLocalRuntime();
 
 const ALL_NAV_ITEMS: { id: PageId; label: string; icon: React.ReactNode; localOnly?: boolean }[] = [
-  { id: 'recognize', label: '樂譜辨識', icon: <Sparkles size={16} />, localOnly: true },
+  { id: 'recognize', label: '樂譜辨識', icon: <Sparkles size={16} /> },
   { id: 'score', label: '樂譜演奏', icon: <PlayCircle size={16} /> },
   { id: 'progression', label: '和弦進行', icon: <Music size={16} /> },
   { id: 'favorites', label: '收藏', icon: <Star size={16} /> },
@@ -328,8 +328,9 @@ export default function App() {
 
         {/* Active Page Content */}
         <main className="page-container">
-          {activePage === 'recognize' && IS_LOCAL_HOST && (
+          {activePage === 'recognize' && (
             <ScoreRecognitionPage
+              isLocalHost={IS_LOCAL_HOST}
               onSendToPlayer={(nextScore) => {
                 setTransferredScore({ score: nextScore, nonce: Date.now() });
                 setActivePage('score');

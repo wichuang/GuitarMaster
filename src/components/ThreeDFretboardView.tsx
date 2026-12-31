@@ -5,9 +5,11 @@ import { getChordVoicings } from '../music/chords';
 import { ChordDiagram } from './ChordDiagram';
 
 export type ThreeDGuitarStyle = 'electric-left' | 'acoustic-cutaway';
+export type ThreeDOrientation = 'left' | 'right' | 'vertical';
 
 export interface ThreeDSettings {
   guitarStyle: ThreeDGuitarStyle;
+  orientation: ThreeDOrientation;
   autoTrack: boolean;
   perspective: number;
   rotateX: number;
@@ -22,35 +24,46 @@ export interface ThreeDSettings {
   watermarkText: string;
 }
 
-export const PRESET_3D_ELECTRIC: Partial<ThreeDSettings> = {
-  guitarStyle: 'electric-left',
-  perspective: 880,
-  rotateX: 28,
-  rotateZ: 44,
-  scale: 1.18,
-  offsetX: -12,
-  offsetY: 64,
-};
-
-export const PRESET_3D_ACOUSTIC: Partial<ThreeDSettings> = {
-  guitarStyle: 'acoustic-cutaway',
-  perspective: 760,
-  rotateX: 34,
-  rotateZ: -64,
-  scale: 1.12,
-  offsetX: 36,
-  offsetY: 118,
+export const PRESET_3D_ORIENTATION: Record<ThreeDOrientation, Partial<ThreeDSettings>> = {
+  left: {
+    orientation: 'left',
+    perspective: 860,
+    rotateX: 24,
+    rotateZ: 54,
+    scale: 0.66,
+    offsetX: 38,
+    offsetY: 82,
+  },
+  right: {
+    orientation: 'right',
+    perspective: 860,
+    rotateX: 24,
+    rotateZ: -54,
+    scale: 0.66,
+    offsetX: -38,
+    offsetY: 82,
+  },
+  vertical: {
+    orientation: 'vertical',
+    perspective: 920,
+    rotateX: 18,
+    rotateZ: 90,
+    scale: 0.56,
+    offsetX: 0,
+    offsetY: 96,
+  },
 };
 
 export const DEFAULT_3D_SETTINGS: ThreeDSettings = {
   guitarStyle: 'acoustic-cutaway',
+  orientation: 'right',
   autoTrack: true,
-  perspective: 760,
-  rotateX: 34,
-  rotateZ: -64,
-  scale: 1.12,
-  offsetX: 36,
-  offsetY: 118,
+  perspective: 860,
+  rotateX: 24,
+  rotateZ: -54,
+  scale: 0.66,
+  offsetX: -38,
+  offsetY: 82,
   showTopTab: true,
   showChordCard: true,
   showTrail: true,
@@ -124,8 +137,13 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
   onExitRecordingMode,
   onNoteClick,
 }) => {
+  const isAcoustic = settings.guitarStyle === 'acoustic-cutaway';
+  const orientation: ThreeDOrientation = settings.orientation || (isAcoustic ? 'right' : 'left');
+  const isFlipped = orientation === 'right';
+  const isVertical = orientation === 'vertical';
+
   // Active & trail notes within window
-  const { activeNotes, trailNotes, autoOffsetX } = useMemo(() => {
+  const { activeNotes, trailNotes, autoOffsetX, autoOffsetY } = useMemo(() => {
     const active: UnifiedNote[] = [];
     const trail: UnifiedNote[] = [];
     for (const n of score.notes) {
@@ -140,14 +158,20 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
     }
 
     let trackX = 0;
+    let trackY = 0;
     if (settings.autoTrack && trail.length > 0) {
       const latest = trail[trail.length - 1];
       const fx = getFretCenterX(latest.fret);
-      const center = FB_X0 + FB_WIDTH * 0.45;
-      trackX = Math.max(-240, Math.min(200, (center - fx) * 0.36));
+      const center = FB_X0 + FB_WIDTH * 0.42;
+      const delta = (center - fx) * 0.16;
+      if (isVertical) {
+        trackY = Math.max(-90, Math.min(90, delta));
+      } else {
+        trackX = Math.max(-110, Math.min(110, isFlipped ? -delta : delta));
+      }
     }
-    return { activeNotes: active, trailNotes: trail, autoOffsetX: trackX };
-  }, [score.notes, currentTime, settings.autoTrack]);
+    return { activeNotes: active, trailNotes: trail, autoOffsetX: trackX, autoOffsetY: trackY };
+  }, [score.notes, currentTime, settings.autoTrack, isVertical, isFlipped]);
 
   // Visible scrolling TAB notes in 3D top strip (-1.2s .. +3.6s)
   const visibleStripNotes = useMemo(() => {
@@ -169,8 +193,6 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
     activeNotes.forEach((n) => set.add(n.stringNum));
     return set;
   }, [activeNotes]);
-
-  const isAcoustic = settings.guitarStyle === 'acoustic-cutaway';
 
   const stageContent = (
     <div
@@ -282,13 +304,13 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
         </div>
       )}
 
-      {/* Floating 2D Chord Card (upper right below TAB) */}
+      {/* Floating 2D Chord Card (auto-side: right for Left-slanted, left for Right-slanted & Vertical) */}
       {settings.showChordCard && activeChord && activeVoicing && (
         <div
           style={{
             position: 'absolute',
             top: settings.showTopTab ? 154 : 38,
-            right: 12,
+            ...(orientation === 'left' ? { right: 12 } : { left: 12 }),
             zIndex: 12,
             background: 'rgba(16, 23, 38, 0.9)',
             border: '1px solid rgba(94, 166, 255, 0.35)',
@@ -328,7 +350,7 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
           style={{
             width: 1280,
             height: 290,
-            transform: `translate(${settings.offsetX + autoOffsetX}px, ${settings.offsetY}px) scale(${settings.scale}) rotateX(${settings.rotateX}deg) rotateZ(${settings.rotateZ}deg)`,
+            transform: `translate(${settings.offsetX + autoOffsetX}px, ${settings.offsetY + autoOffsetY}px) scale(${settings.scale}) rotateX(${settings.rotateX}deg) rotateZ(${settings.rotateZ}deg)`,
             transformStyle: 'preserve-3d',
             transition: 'transform 180ms ease-out',
           }}
@@ -336,14 +358,30 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
           <svg width="1280" height="290" viewBox="0 0 1280 290" style={{ overflow: 'visible' }}>
             <defs>
               <linearGradient id="rosewoodGrad3d" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={isAcoustic ? '#4A2B18' : '#3B2316'} />
-                <stop offset="50%" stopColor={isAcoustic ? '#2F190D' : '#26150D'} />
-                <stop offset="100%" stopColor="#1A0E08" />
+                <stop offset="0%" stopColor={isAcoustic ? '#4A2B18' : '#262024'} />
+                <stop offset="50%" stopColor={isAcoustic ? '#2F190D' : '#181418'} />
+                <stop offset="100%" stopColor={isAcoustic ? '#1A0E08' : '#0E0C10'} />
               </linearGradient>
-              <linearGradient id="bodyWoodGrad3d" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stopColor="#8C562B" />
-                <stop offset="60%" stopColor="#5A3316" />
-                <stop offset="100%" stopColor="#2E190B" />
+              <linearGradient id="electricBodyGrad3d" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#2563EB" />
+                <stop offset="45%" stopColor="#1D4ED8" />
+                <stop offset="82%" stopColor="#1E3A8A" />
+                <stop offset="100%" stopColor="#0F172A" />
+              </linearGradient>
+              <linearGradient id="electricHeadGrad3d" x1="0" y1="0" x2="1" y2="0.4">
+                <stop offset="0%" stopColor="#E5C088" />
+                <stop offset="60%" stopColor="#CFA162" />
+                <stop offset="100%" stopColor="#A97B40" />
+              </linearGradient>
+              <linearGradient id="pickguardGrad3d" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#F8FAFC" />
+                <stop offset="55%" stopColor="#E2E8F0" />
+                <stop offset="100%" stopColor="#CBD5E1" />
+              </linearGradient>
+              <linearGradient id="chromeGrad3d" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#F1F5F9" />
+                <stop offset="50%" stopColor="#94A3B8" />
+                <stop offset="100%" stopColor="#475569" />
               </linearGradient>
               <linearGradient id="spruceTopGrad3d" x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#F2CE8A" />
@@ -364,9 +402,12 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
               </filter>
             </defs>
 
-            {/* Acoustic Cutaway Body (Image 2 style: spruce top, soundhole rosette, tortoiseshell pickguard) */}
+            {/* Unified Guitar Group (Body + Neck + Frets + Strings + Trails + Notes; flipped horizontally only for 'right' orientation) */}
+            <g transform={isFlipped ? `translate(${FB_X0 * 2 + FB_WIDTH}, 0) scale(-1, 1)` : undefined}>
+
+            {/* Acoustic Cutaway Body vs Electric Double-Cutaway Body */}
             {isAcoustic ? (
-              <g transform={`translate(${FB_X0 * 2 + FB_WIDTH}, 0) scale(-1, 1)`}>
+              <g>
                 {/* Spruce cutaway acoustic body extending at high-fret end (which flips to lower-left) */}
                 <path
                   d={`M ${FRET_X[14]} ${FB_TOP - 22}
@@ -424,23 +465,127 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
                 />
               </g>
             ) : (
-              /* Electric guitar cutaway silhouette */
-              <path
-                d={`M ${FRET_X[13] - 12} ${FB_TOP - 28}
-                    Q ${FRET_X[15] + 40} ${FB_TOP - 150} ${FRET_X[19] + 220} ${FB_TOP - 110}
-                    L ${FRET_X[19] + 260} ${FB_TOP + FB_HEIGHT + 210}
-                    Q ${FRET_X[15] + 40} ${FB_TOP + FB_HEIGHT + 165} ${FRET_X[13] - 12} ${FB_TOP + FB_HEIGHT + 28} Z`}
-                fill="url(#bodyWoodGrad3d)"
-                stroke="#E9C897"
-                strokeWidth="3"
-                opacity="0.92"
-              />
+              /* Stratocaster / Modern Double-Cutaway Electric Guitar Body + Headstock + Pickups + Bridge */
+              <g>
+                {/* Strat-style Maple Headstock at nut end (left) */}
+                <path
+                  d={`M ${FB_X0 - 4} ${FB_TOP + 6}
+                      C ${FB_X0 - 38} ${FB_TOP - 8}, ${FB_X0 - 80} ${FB_TOP - 32}, ${FB_X0 - 150} ${FB_TOP - 28}
+                      C ${FB_X0 - 196} ${FB_TOP - 24}, ${FB_X0 - 216} ${FB_TOP + 12}, ${FB_X0 - 208} ${FB_TOP + 54}
+                      C ${FB_X0 - 202} ${FB_TOP + 92}, ${FB_X0 - 155} ${FB_TOP + 122}, ${FB_X0 - 108} ${FB_TOP + 138}
+                      C ${FB_X0 - 65} ${FB_TOP + 152}, ${FB_X0 - 34} ${FB_TOP + FB_HEIGHT - 4}, ${FB_X0 - 4} ${FB_TOP + FB_HEIGHT - 4} Z`}
+                  fill="url(#electricHeadGrad3d)"
+                  stroke="#F5DEB3"
+                  strokeWidth="2.5"
+                />
+                {/* 6 Inline Chrome Tuning Pegs along top edge of headstock */}
+                {[0, 1, 2, 3, 4, 5].map((tIdx) => {
+                  const tx = FB_X0 - 34 - tIdx * 26;
+                  const ty = FB_TOP - 16 - Math.min(12, tIdx * 2.2);
+                  return (
+                    <g key={`tuner-${tIdx}`}>
+                      <rect x={tx - 5} y={ty - 14} width={10} height={15} rx={3} fill="url(#chromeGrad3d)" stroke="#334155" strokeWidth="1" />
+                      <circle cx={tx} cy={ty + 18} r={5.5} fill="#CBD5E1" stroke="#475569" strokeWidth="1.5" />
+                    </g>
+                  );
+                })}
+
+                {/* Double-Cutaway Metallic Sapphire Electric Guitar Body */}
+                <path
+                  d={`M ${FRET_X[15] + 10} ${FB_TOP - 4}
+                      C ${FRET_X[15] - 18} ${FB_TOP - 70}, ${FRET_X[13] + 25} ${FB_TOP - 120}, ${FRET_X[14] + 20} ${FB_TOP - 148}
+                      C ${FRET_X[15] + 35} ${FB_TOP - 178}, ${FRET_X[17] + 60} ${FB_TOP - 160}, ${FRET_X[19] + 70} ${FB_TOP - 125}
+                      C ${FRET_X[19] + 165} ${FB_TOP - 175}, ${FRET_X[19] + 345} ${FB_TOP - 185}, ${FRET_X[19] + 440} ${FB_TOP - 95}
+                      C ${FRET_X[19] + 495} ${FB_TOP - 35}, ${FRET_X[19] + 495} ${FB_TOP + FB_HEIGHT + 55}, ${FRET_X[19] + 435} ${FB_TOP + FB_HEIGHT + 120}
+                      C ${FRET_X[19] + 340} ${FB_TOP + FB_HEIGHT + 210}, ${FRET_X[19] + 150} ${FB_TOP + FB_HEIGHT + 200}, ${FRET_X[19] + 55} ${FB_TOP + FB_HEIGHT + 145}
+                      C ${FRET_X[17] + 10} ${FB_TOP + FB_HEIGHT + 175}, ${FRET_X[15] + 10} ${FB_TOP + FB_HEIGHT + 155}, ${FRET_X[15] + 16} ${FB_TOP + FB_HEIGHT + 115}
+                      C ${FRET_X[15] + 22} ${FB_TOP + FB_HEIGHT + 72}, ${FRET_X[16] + 18} ${FB_TOP + FB_HEIGHT + 24}, ${FRET_X[15] + 22} ${FB_TOP + FB_HEIGHT + 4} Z`}
+                  fill="url(#electricBodyGrad3d)"
+                  stroke="#93C5FD"
+                  strokeWidth="4"
+                />
+
+                {/* Pearloid White Pickguard */}
+                <path
+                  d={`M ${FRET_X[17] + 8} ${FB_TOP - 16}
+                      C ${FRET_X[18] + 15} ${FB_TOP - 95}, ${FRET_X[19] + 110} ${FB_TOP - 88}, ${FRET_X[19] + 215} ${FB_TOP - 38}
+                      L ${FRET_X[19] + 245} ${FB_TOP + FB_HEIGHT + 30}
+                      C ${FRET_X[19] + 260} ${FB_TOP + FB_HEIGHT + 118}, ${FRET_X[19] + 165} ${FB_TOP + FB_HEIGHT + 148}, ${FRET_X[19] + 68} ${FB_TOP + FB_HEIGHT + 102}
+                      C ${FRET_X[18] + 10} ${FB_TOP + FB_HEIGHT + 70}, ${FRET_X[17] + 14} ${FB_TOP + FB_HEIGHT + 18}, ${FRET_X[17] + 8} ${FB_TOP + FB_HEIGHT + 4} Z`}
+                  fill="url(#pickguardGrad3d)"
+                  stroke="#94A3B8"
+                  strokeWidth="2"
+                  opacity="0.96"
+                />
+
+                {/* Neck Single-Coil Pickup */}
+                <g transform={`translate(${FRET_X[19] + 34}, ${FB_TOP + 12})`}>
+                  <rect x={0} y={0} width={28} height={FB_HEIGHT - 24} rx={12} fill="#1E293B" stroke="#CBD5E1" strokeWidth="2" />
+                  {[0, 1, 2, 3, 4, 5].map((p) => (
+                    <circle key={`np-${p}`} cx={14} cy={14 + p * 26.5} r={4.2} fill="#E2E8F0" />
+                  ))}
+                </g>
+
+                {/* Middle Single-Coil Pickup */}
+                <g transform={`translate(${FRET_X[19] + 108}, ${FB_TOP + 12})`}>
+                  <rect x={0} y={0} width={28} height={FB_HEIGHT - 24} rx={12} fill="#1E293B" stroke="#CBD5E1" strokeWidth="2" />
+                  {[0, 1, 2, 3, 4, 5].map((p) => (
+                    <circle key={`mp-${p}`} cx={14} cy={14 + p * 26.5} r={4.2} fill="#E2E8F0" />
+                  ))}
+                </g>
+
+                {/* Bridge Humbucker Pickup (Dual Coil) */}
+                <g transform={`translate(${FRET_X[19] + 182}, ${FB_TOP + 8})`}>
+                  <rect x={-4} y={-4} width={58} height={FB_HEIGHT - 8} rx={7} fill="#0F172A" stroke="#94A3B8" strokeWidth="2" />
+                  <rect x={2} y={4} width={21} height={FB_HEIGHT - 24} rx={8} fill="#1E293B" stroke="#64748B" strokeWidth="1" />
+                  <rect x={27} y={4} width={21} height={FB_HEIGHT - 24} rx={8} fill="#1E293B" stroke="#64748B" strokeWidth="1" />
+                  {[0, 1, 2, 3, 4, 5].map((p) => (
+                    <g key={`bp-${p}`}>
+                      <circle cx={12.5} cy={16 + p * 26} r={3.6} fill="#E2E8F0" />
+                      <circle cx={37.5} cy={16 + p * 26} r={3.6} fill="#E2E8F0" />
+                    </g>
+                  ))}
+                </g>
+
+                {/* Chrome Tremolo Bridge + 6 Saddles */}
+                <g transform={`translate(${FRET_X[19] + 274}, ${FB_TOP + 4})`}>
+                  <rect x={0} y={0} width={56} height={FB_HEIGHT - 8} rx={5} fill="url(#chromeGrad3d)" stroke="#334155" strokeWidth="2" />
+                  {[0, 1, 2, 3, 4, 5].map((s) => (
+                    <rect key={`sad-${s}`} x={10} y={10 + s * 27.5} width={22} height={18} rx={2} fill="#E2E8F0" stroke="#475569" strokeWidth="1" />
+                  ))}
+                  {/* Tremolo arm socket */}
+                  <circle cx={42} cy={FB_HEIGHT - 24} r={6} fill="#1E293B" stroke="#E2E8F0" strokeWidth="1.5" />
+                </g>
+
+                {/* 5-Way Pickup Selector Switch + 3 Knobs (Volume / Tone / Tone) */}
+                <rect
+                  x={FRET_X[19] + 102}
+                  y={FB_TOP + FB_HEIGHT + 52}
+                  width={36}
+                  height={8}
+                  rx={4}
+                  fill="#0F172A"
+                />
+                <rect
+                  x={FRET_X[19] + 112}
+                  y={FB_TOP + FB_HEIGHT + 46}
+                  width={12}
+                  height={20}
+                  rx={4}
+                  fill="#F8FAFC"
+                  stroke="#475569"
+                  strokeWidth="1.5"
+                />
+                {[0, 1, 2].map((kIdx) => (
+                  <g key={`knob-${kIdx}`} transform={`translate(${FRET_X[19] + 168 + kIdx * 42}, ${FB_TOP + FB_HEIGHT + 74 + kIdx * 10})`}>
+                    <circle cx={0} cy={0} r={15} fill="url(#chromeGrad3d)" stroke="#1E293B" strokeWidth="2" />
+                    <circle cx={0} cy={0} r={9} fill="#F8FAFC" stroke="#94A3B8" strokeWidth="1" />
+                  </g>
+                ))}
+              </g>
             )}
 
-            {/* Neck, frets, inlays, strings, trails, and notes (mirrored horizontally for Acoustic Cutaway so nut is top-right & body is lower-left!) */}
-            <g transform={isAcoustic ? `translate(${FB_X0 * 2 + FB_WIDTH}, 0) scale(-1, 1)` : undefined}>
-
-            {/* Rosewood neck with ivory binding */}
+            {/* Rosewood/Ebony neck with ivory binding */}
             <rect
               x={FB_X0 - 6}
               y={FB_TOP}
@@ -469,16 +614,24 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
                     strokeWidth={2.5}
                     opacity={0.85}
                   />
-                  {(isAcoustic || INLAY_FRETS.includes(fretNum)) && (
-                    <g transform={isAcoustic ? `translate(${getFretCenterX(fretNum)}, ${FB_TOP - 14}) scale(-1, 1)` : undefined}>
+                  {(fretNum <= 15 || INLAY_FRETS.includes(fretNum)) && (
+                    <g
+                      transform={
+                        isFlipped
+                          ? `translate(${getFretCenterX(fretNum)}, ${FB_TOP - 14}) scale(-1, 1)`
+                          : isVertical
+                          ? `translate(${getFretCenterX(fretNum)}, ${FB_TOP - 16}) rotate(-90)`
+                          : undefined
+                      }
+                    >
                       <text
-                        x={isAcoustic ? 0 : getFretCenterX(fretNum)}
-                        y={isAcoustic ? 0 : FB_TOP - 12}
+                        x={isFlipped || isVertical ? 0 : getFretCenterX(fretNum)}
+                        y={isFlipped || isVertical ? 5 : FB_TOP - 12}
                         textAnchor="middle"
-                        fontSize={isAcoustic ? '18' : '16'}
+                        fontSize="18"
                         fontWeight="800"
                         fill={isAcoustic ? '#F8FAFC' : '#9CC1FF'}
-                        opacity={isAcoustic ? 0.92 : 0.8}
+                        opacity={0.92}
                       >
                         {fretNum}
                       </text>
@@ -508,14 +661,15 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
               const y = getStringY(sNum);
               const st = STRING_STYLES[sNum];
               const isHit = activeStringSet.has(sNum);
+              const elecColor = sNum <= 3 ? '#F1F5F9' : '#CBD5E1';
               return (
                 <line
                   key={`st-${sNum}`}
                   x1={FB_X0 - 12}
                   y1={y}
-                  x2={FB_X0 + FB_WIDTH + 40}
+                  x2={isAcoustic ? FB_X0 + FB_WIDTH + 40 : FRET_X[19] + 296}
                   y2={y}
-                  stroke={isHit ? '#FFB257' : st.color}
+                  stroke={isHit ? '#FFB257' : isAcoustic ? st.color : elecColor}
                   strokeWidth={isHit ? st.width + 1.6 : st.width}
                   filter={isHit ? 'url(#orangeGlow3d)' : undefined}
                 />
@@ -580,10 +734,18 @@ export const ThreeDFretboardView: React.FC<ThreeDFretboardViewProps> = ({
                     strokeWidth={isNow ? 2.8 : 1.4}
                     filter="url(#orangeGlow3d)"
                   />
-                  <g transform={isAcoustic ? `translate(${cx}, ${cy}) scale(-1, 1)` : undefined}>
+                  <g
+                    transform={
+                      isFlipped
+                        ? `translate(${cx}, ${cy}) scale(-1, 1)`
+                        : isVertical
+                        ? `translate(${cx}, ${cy}) rotate(-90)`
+                        : undefined
+                    }
+                  >
                     <text
-                      x={isAcoustic ? 0 : cx}
-                      y={isAcoustic ? 5 : cy + 5}
+                      x={isFlipped || isVertical ? 0 : cx}
+                      y={isFlipped || isVertical ? 5 : cy + 5}
                       textAnchor="middle"
                       fontSize={isNow ? '14' : '11'}
                       fontWeight="800"

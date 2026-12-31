@@ -37,13 +37,14 @@ function toSampleBankKey(tone: GuitarTone): SampleBankKey {
 export type MetronomeSound = 'wood' | 'click' | 'rim' | 'mute';
 export type EngineMode = 'auto' | 'physical';
 export type SampleStatus = 'idle' | 'loading' | 'ready' | 'fallback';
-export type Articulation = 'normal' | 'h' | 'p' | '/' | 'b' | 'v';
+export type Articulation = 'normal' | 'h' | 'p' | '/' | '\\' | 'b' | 'v' | 'x' | 'g';
 
 export interface NotePlayOptions {
   technique?: Articulation;
   fromMidi?: number;
   bendSemitones?: number;
   vibrato?: boolean;
+  sustain?: boolean;
   humanize?: boolean;
 }
 
@@ -156,18 +157,17 @@ function synthesizeKarplusStrongBuffer(
     ring[i] = comb * 0.85 + bodySeed;
   }
 
-  // Frequency-dependent decay & string damping
-  // Higher frets decay slightly faster than open bass strings
-  const pitchFactor = Math.min(1, Math.max(0, (freq - 82) / 600));
+  // Frequency-dependent decay & string damping (generous sustain even on high frets 10-15)
+  const pitchFactor = Math.min(1, Math.max(0, (freq - 82) / 720));
   const baseDecay =
-    tone === 'overdrive'
-      ? 0.9982
+    tone === 'overdrive' || tone === 'highgain' || tone === 'crunch'
+      ? 0.9988
       : tone === 'electric'
-      ? 0.9974
-      : tone === 'acoustic'
-      ? 0.9968
-      : 0.9952;
-  const decay = baseDecay - pitchFactor * 0.0022;
+      ? 0.9982
+      : tone === 'acoustic' || tone === '12string'
+      ? 0.9978
+      : 0.9964;
+  const decay = baseDecay - pitchFactor * 0.0014;
 
   // Smoothing blend (lower = brighter steel harmonics, higher = warmer nylon)
   const smooth =
@@ -440,7 +440,7 @@ class AudioEngine {
     const cached = this.ksCache.get(key);
     if (cached) return cached;
 
-    const buf = synthesizeKarplusStrongBuffer(ctx, midiToFreq(midi), tone, 2.4);
+    const buf = synthesizeKarplusStrongBuffer(ctx, midiToFreq(midi), tone, 3.6);
     // Keep cache bounded
     if (this.ksCache.size > 160) {
       const firstKey = this.ksCache.keys().next().value;
@@ -577,73 +577,127 @@ class AudioEngine {
     const microDetune = useHumanize ? (Math.random() - 0.5) * 5 : 0;
     source.detune.setValueAtTime(microDetune, start);
 
-    // --- Expressive Articulations ---
+    // --- Expressive Articulations (clearly audible vibrato, bend, slide, mute, legato, sustain) ---
+    const isMute = technique === 'x';
+    const isGhost = technique === 'g';
     const isLegato = technique === 'h' || technique === 'p';
-    const startOffset = isLegato ? (isSampled ? 0.022 : 0.012) : 0;
+    const startOffset = isLegato ? (isSampled ? 0.028 : 0.016) : 0;
 
-    // 1. Slide ('/'): smooth pitch glide from previous note (or 2 semitones below)
-    if (technique === '/') {
-      const fromMidi = options?.fromMidi ?? midi - 2;
-      const semitoneDiff = Math.max(-7, Math.min(7, fromMidi - midi));
+    // Effective audible duration: natural guitar sustain unless muted ('x')
+    const effectiveDur = isMute
+      ? 0.085
+      : technique === 'v' || technique === 'b'
+      ? Math.max(duration + 0.55, 0.92)
+      : options?.sustain
+      ? Math.max(duration + 0.85, 1.35)
+      : Math.max(duration + 0.42, 0.65);
+
+    // 1. Slide Up ('/') & Slide Down ('\\'): smooth expressive pitch glide
+    if (technique === '/' || technique === '\\') {
+      const defaultFrom = technique === '/' ? midi - 2 : midi + 2;
+      const fromMidi = options?.fromMidi ?? defaultFrom;
+      const semitoneDiff = Math.max(-7, Math.min(7, fromMidi - midi)) || (technique === '/' ? -2 : 2);
       const startRate = baseRate * Math.pow(2, semitoneDiff / 12);
-      const slideTime = Math.min(0.11, Math.max(0.055, duration * 0.25));
+      const slideTime = Math.min(0.16, Math.max(0.085, effectiveDur * 0.24));
       source.playbackRate.setValueAtTime(startRate, start);
       source.playbackRate.exponentialRampToValueAtTime(baseRate, start + slideTime);
     }
 
-    // 2. Bend ('b'): realistic string bend up and slight hold
+    // 2. Hammer-on / Pull-off ('h' / 'p'): subtle quick legato pitch snap + soft pickless attack
+    if (isLegato) {
+      const graceSemi = technique === 'h' ? -0.6 : 0.6;
+      source.playbackRate.setValueAtTime(baseRate * Math.pow(2, graceSemi / 12), start);
+      source.playbackRate.exponentialRampToValueAtTime(baseRate, start + 0.028);
+    }
+
+    // 3. Bend ('b'): realistic string bend up (2 semitones) + apex vibrato
     if (technique === 'b') {
       const bendSemi = options?.bendSemitones ?? 2;
       const targetRate = baseRate * Math.pow(2, bendSemi / 12);
-      const bendTime = Math.min(0.16, Math.max(0.07, duration * 0.35));
+      const bendTime = Math.min(0.20, Math.max(0.11, effectiveDur * 0.28));
       source.playbackRate.setValueAtTime(baseRate, start);
+      source.playbackRate.setValueAtTime(baseRate, start + 0.025);
       source.playbackRate.exponentialRampToValueAtTime(targetRate, start + bendTime);
     }
 
-    // 3. Vibrato ('v' or auto-vibrato on sustained solo notes >= 0.75s)
+    // 4. Vibrato ('v', bend apex vibrato, or gentle auto-vibrato on long sustained notes)
     const shouldVibrato =
-      technique === 'v' ||
-      (options?.vibrato ?? (this.vibratoEnabled && duration >= 0.9 && !isLegato));
+      !isMute &&
+      (technique === 'v' ||
+        technique === 'b' ||
+        (options?.vibrato ?? (this.vibratoEnabled && duration >= 0.85 && !isLegato)));
     let vibOsc: OscillatorNode | null = null;
-    if (shouldVibrato && duration >= 0.45) {
+    if (shouldVibrato && effectiveDur >= 0.22) {
       vibOsc = ctx.createOscillator();
       const vibGain = ctx.createGain();
       vibOsc.type = 'sine';
-      vibOsc.frequency.value = technique === 'v' ? 5.6 : 5.1;
-      const depthCents = technique === 'v' ? 22 : 11;
-      const vibDelay = technique === 'v' ? 0.09 : 0.22;
+      vibOsc.frequency.value = technique === 'v' ? 5.8 : technique === 'b' ? 5.5 : 5.1;
+      const depthCents = technique === 'v' ? 44 : technique === 'b' ? 30 : 20;
+      const vibDelay = technique === 'v' ? 0.04 : technique === 'b' ? 0.16 : 0.16;
+      const rampTime = technique === 'v' ? 0.10 : 0.16;
 
       vibGain.gain.setValueAtTime(0.001, start);
       vibGain.gain.setValueAtTime(0.001, start + vibDelay);
-      vibGain.gain.linearRampToValueAtTime(depthCents, start + vibDelay + 0.18);
+      vibGain.gain.linearRampToValueAtTime(depthCents, start + vibDelay + rampTime);
 
       vibOsc.connect(vibGain);
       vibGain.connect(source.detune);
       vibOsc.start(start);
-      vibOsc.stop(start + duration + 0.25);
+      vibOsc.stop(start + effectiveDur + 0.35);
     }
 
-    // Amplitude envelope
+    // Amplitude envelope with rich natural sustain (or crisp percussive dead-note for 'x')
     const outGain = ctx.createGain();
-    const legatoScale = isLegato ? 0.82 : 1.0;
-    const baseGain = isSampled ? 0.82 : 0.48;
+    const legatoScale = isLegato ? 0.80 : isGhost ? 0.36 : isMute ? 0.72 : 1.0;
+    const baseGain = isSampled ? 0.84 : 0.54;
     const peakVol = Math.max(0.01, this.guitarVolume * velocity * jitterVel * legatoScale * baseGain);
 
-    const attack = isLegato ? 0.016 : 0.004;
-    const releaseTail = Math.min(0.42, Math.max(0.12, duration * 0.3));
-    const noteEnd = start + duration;
+    const attack = isMute ? 0.002 : isLegato ? 0.022 : 0.004;
+    const noteEnd = start + effectiveDur;
 
     outGain.gain.setValueAtTime(0.0001, start);
     outGain.gain.linearRampToValueAtTime(peakVol, start + attack);
-    outGain.gain.setValueAtTime(peakVol * 0.92, Math.max(start + attack + 0.02, noteEnd - releaseTail));
-    outGain.gain.exponentialRampToValueAtTime(0.0008, noteEnd + 0.14);
 
-    // Subtle stereo panning slightly by pitch (low strings slightly left, high strings slightly right)
+    if (isMute) {
+      // Crisp dead-note chop
+      outGain.gain.exponentialRampToValueAtTime(0.0008, start + 0.085);
+    } else {
+      // Keep full musical sustain through the note body, then smooth natural release
+      const holdUntil = Math.max(start + attack + 0.04, start + duration * 0.85);
+      outGain.gain.setValueAtTime(peakVol * 0.94, holdUntil);
+      outGain.gain.exponentialRampToValueAtTime(0.0008, noteEnd + 0.28);
+    }
+
+    // Optional subtle tremolo swell on explicit vibrato ('v') so hand vibrato feels alive
+    if (technique === 'v') {
+      const ampLfo = ctx.createOscillator();
+      const ampLfoGain = ctx.createGain();
+      ampLfo.type = 'sine';
+      ampLfo.frequency.value = 5.8;
+      ampLfoGain.gain.value = peakVol * 0.11;
+      ampLfo.connect(ampLfoGain);
+      ampLfoGain.connect(outGain.gain);
+      ampLfo.start(start + 0.04);
+      ampLfo.stop(noteEnd + 0.3);
+    }
+
+    // Subtle stereo panning slightly by pitch
     const pan = Math.max(-0.22, Math.min(0.22, ((midi - 58) / 24) * 0.22));
     const shaper = this.createToneShaper(ctx, tone, isSampled);
 
     source.connect(shaper.input);
-    shaper.output.connect(outGain);
+
+    // Extra mute/ghost tone damping filter so 'x' and 'g' sound unmistakably distinct
+    let lastNode: AudioNode = shaper.output;
+    if (isMute || isGhost) {
+      const dampFilter = ctx.createBiquadFilter();
+      dampFilter.type = 'lowpass';
+      dampFilter.frequency.value = isMute ? 620 : 1850;
+      dampFilter.Q.value = isMute ? 1.4 : 0.7;
+      lastNode.connect(dampFilter);
+      lastNode = dampFilter;
+    }
+    lastNode.connect(outGain);
 
     if (typeof ctx.createStereoPanner === 'function') {
       const panner = ctx.createStereoPanner();
@@ -655,7 +709,7 @@ class AudioEngine {
     }
 
     source.start(start, startOffset);
-    source.stop(noteEnd + 0.18);
+    source.stop(noteEnd + 0.32);
 
     // 12-string shimmer: layer subtle octave-up string on low/mid notes or detuned unison on high notes
     if (toBaseTone(tone) === '12string') {

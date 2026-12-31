@@ -13,6 +13,8 @@ from typing import List, Optional
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from jianpu_ocr_parser import parse_ocr_pages
+
 router = APIRouter()
 
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -80,91 +82,26 @@ async def save_score_to_disk(req: SaveScoreRequest):
         raise HTTPException(status_code=500, detail=f"寫入檔案失敗：{exc}")
 
 
-def _run_macos_ocr(image_path: str) -> List[str]:
+def _run_macos_ocr_structured(image_path: str) -> dict:
     if not MACOS_OCR_BIN.exists():
-        return []
+        return {"width": 0, "height": 0, "boxes": []}
     try:
         proc = subprocess.run(
             [str(MACOS_OCR_BIN), image_path],
             capture_output=True,
             text=True,
-            timeout=25,
+            timeout=35,
         )
-        if proc.returncode != 0:
-            return []
-        lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
-        return lines
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return {"width": 0, "height": 0, "boxes": []}
+        parsed = json.loads(proc.stdout)
+        if isinstance(parsed, dict) and "boxes" in parsed:
+            return parsed
+        if isinstance(parsed, list):
+            return {"width": 0, "height": 0, "boxes": parsed}
+        return {"width": 0, "height": 0, "boxes": []}
     except Exception:
-        return []
-
-
-def _parse_ocr_lines_locally(lines: List[str], score_type: str, bpm: int = 96):
-    """Best-effort local rule parser for OCR text (chords, TAB numbers, or Jianpu digits)."""
-    step_sec = 60.0 / max(40, bpm) / 2.0
-    notes = []
-    chords = []
-    t = 0.0
-
-    # Extract chords from text
-    found_chords = []
-    for ln in lines:
-        for m in CHORD_TOKEN_RE.finditer(ln):
-            tok = m.group(1)
-            if len(tok) <= 8:
-                found_chords.append(tok)
-
-    # Extract TAB-like fret sequences or Jianpu digits
-    jianpu_map = {"1": 0, "2": 2, "3": 4, "4": 5, "5": 7, "6": 9, "7": 11}
-    for ln in lines:
-        # TAB line heuristic: contains dashes and numbers
-        if score_type in ("tab", "auto", "mixed") and ("-" in ln or "|" in ln):
-            nums = re.findall(r"\b(\d{1,2})\b", ln)
-            if len(nums) >= 3:
-                for idx, n_str in enumerate(nums[:64]):
-                    fret = min(20, int(n_str))
-                    notes.append(
-                        {
-                            "time": round(t, 3),
-                            "duration": round(step_sec * 1.1, 3),
-                            "string": (idx % 3) + 1,
-                            "fret": fret,
-                            "technique": "",
-                        }
-                    )
-                    t += step_sec
-                continue
-
-        # Jianpu digit heuristic
-        if score_type in ("jianpu", "auto", "mixed"):
-            digits = re.findall(r"[1-7]", ln)
-            if len(digits) >= 4:
-                for d in digits[:64]:
-                    midi = 60 + jianpu_map[d]
-                    # map to string 2 or 1
-                    if midi >= 64:
-                        s_num, fret = 1, midi - 64
-                    else:
-                        s_num, fret = 2, midi - 59
-                    notes.append(
-                        {
-                            "time": round(t, 3),
-                            "duration": round(step_sec * 1.2, 3),
-                            "string": s_num,
-                            "fret": max(0, fret),
-                            "technique": "",
-                        }
-                    )
-                    t += step_sec
-
-    bar_sec = (60.0 / max(40, bpm)) * 4.0
-    if found_chords:
-        for idx, ch in enumerate(found_chords[:32]):
-            chords.append({"time": round(idx * bar_sec, 3), "chord": ch})
-    elif notes:
-        chords.append({"time": 0.0, "chord": "C"})
-
-    duration = max(t + 1.0, len(chords) * bar_sec, 8.0)
-    return notes, chords, duration
+        return {"width": 0, "height": 0, "boxes": []}
 
 
 @router.post("/api/analyze/image")
@@ -251,21 +188,24 @@ Rules:
             except Exception as exc:
                 raise HTTPException(status_code=500, detail=f"Gemini Vision OCR 錯誤：{exc}")
 
-        # Local Apple Vision OCR
-        all_lines: List[str] = []
-        for p in tmp_paths:
-            all_lines.extend(_run_macos_ocr(p))
-
-        notes, chords, duration = _parse_ocr_lines_locally(all_lines, score_type, bpm)
+        # Local Apple Vision 2D OCR + Pixel Jianpu Mark Detector
+        ocr_pages = [_run_macos_ocr_structured(p) for p in tmp_paths]
+        result = parse_ocr_pages(
+            ocr_pages,
+            score_type=score_type,
+            default_bpm=bpm,
+            fallback_title=title,
+        )
         return {
-            "title": title,
-            "bpm": bpm,
-            "key": "C",
-            "duration": duration,
-            "engine": f"Apple Vision OCR ({score_type})",
-            "ocr_lines": all_lines[:40],
-            "chords": chords,
-            "notes": notes,
+            "title": result["title"],
+            "bpm": result["bpm"],
+            "key": result["key"],
+            "timeSig": result["timeSig"],
+            "duration": result["duration"],
+            "engine": f"Apple Vision 2D 簡譜 OCR ({score_type})",
+            "ocr_lines": result["ocr_lines"],
+            "chords": result["chords"],
+            "notes": result["notes"],
         }
     finally:
         for p in tmp_paths:

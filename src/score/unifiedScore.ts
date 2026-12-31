@@ -265,14 +265,134 @@ export function convertAiAnalyzeResponseToScore(resp: Record<string, unknown>): 
       section: String(resp.engine || 'AI 辨識'),
       bpm,
       key: keyName,
+      timeSig: typeof resp.timeSig === 'string' ? resp.timeSig : '4/4',
       duration: Number(resp.duration) || undefined,
       chords: mappedChords,
       notes: mappedNotes,
     },
     `AI 辨識 · ${String(resp.engine || 'AINotes')}`
   );
+  // Preserve per-note lyrics returned by OCR / AI
+  score.notes = score.notes.map((n, idx) => {
+    const rawLyric = rawNotes[idx]?.lyric;
+    return typeof rawLyric === 'string' && rawLyric.trim() ? { ...n, lyric: rawLyric.trim() } : n;
+  });
   score.mediaUrl = mediaUrl;
   return score;
+}
+
+/**
+ * Lenient loader for `ainote-song-v1` JSON files (including user-edited or OCR-generated
+ * scores whose measure beat sums may not strictly equal 4.0).
+ */
+function parseAINoteV1Lenient(ainote: AINoteSongV1, sourceLabel: string): UnifiedScore {
+  const bpm = Number(ainote.meta?.tempo) || 96;
+  const keyName = String(ainote.meta?.key || 'C');
+  const rawTs = String(ainote.meta?.defaultTimeSignature || '4/4');
+  const timeSig: '4/4' | '3/4' | '6/8' =
+    rawTs === '3/4' ? '3/4' : rawTs === '6/8' ? '6/8' : '4/4';
+  const defaultBeatsPerBar = timeSig === '3/4' ? 3 : timeSig === '6/8' ? 6 : 4;
+  const secPerBeat = 60 / Math.max(30, bpm);
+  const keyPc = parseChordLabel(keyName).rootSemitone;
+  const jpSemi: Record<number, number> = { 1: 0, 2: 2, 3: 4, 4: 5, 5: 7, 6: 9, 7: 11 };
+
+  const secMap = new Map(ainote.sections.map((s) => [s.id, s]));
+  const orderedSections =
+    ainote.roadmap && ainote.roadmap.length > 0
+      ? ainote.roadmap.map((r) => secMap.get(r.sectionId)).filter((s): s is NonNullable<typeof s> => Boolean(s))
+      : ainote.sections;
+
+  const rawNotes: {
+    time: number;
+    duration: number;
+    string: number;
+    fret: number;
+    technique: string;
+    lyric?: string;
+    lyric2?: string;
+  }[] = [];
+  const rawChords: { time: number; name: string }[] = [];
+
+  let cursorTime = 0;
+  for (const sec of orderedSections) {
+    for (const m of sec.measures || []) {
+      const mTs = String(m.timeSignature || timeSig);
+      const bpb = mTs === '3/4' ? 3 : mTs === '6/8' ? 6 : mTs === '2/4' ? 2 : defaultBeatsPerBar;
+      const barSec = bpb * secPerBeat;
+
+      for (const ch of m.chords || []) {
+        const atBeat = Math.max(0, Number(ch.atBeat ?? 0));
+        if (ch.symbol) {
+          rawChords.push({ time: cursorTime + atBeat * secPerBeat, name: String(ch.symbol) });
+        }
+      }
+
+      let localBeat = 0;
+      for (const ev of m.events || []) {
+        const durBeats = Math.max(0.125, Number(ev.durationBeats ?? 1));
+        const evStartBeat = typeof ev.startBeat === 'number' ? ev.startBeat : localBeat;
+        if (ev.type === 'note') {
+          let sNum = Number(ev.leadTab?.string ?? ev.tab?.string ?? 0);
+          let fret = Number(ev.leadTab?.fret ?? ev.tab?.fret ?? -1);
+          if (!(sNum >= 1 && sNum <= 6 && fret >= 0)) {
+            let midi = Number(ev.midiNote ?? 0);
+            if (!midi && ev.jianpu) {
+              const acc = ev.accidental === '#' ? 1 : ev.accidental === 'b' ? -1 : 0;
+              midi = 60 + keyPc + (jpSemi[ev.jianpu] ?? 0) + acc + (Number(ev.octave ?? 0) * 12);
+            }
+            if (!midi) midi = 64;
+            // Pick playable string/fret
+            sNum = 1;
+            fret = Math.max(0, Math.min(20, midi - 64));
+            for (let s = 1; s <= 6; s++) {
+              const openMidi = [64, 59, 55, 50, 45, 40][s - 1];
+              const f = midi - openMidi;
+              if (f >= 0 && f <= 15) {
+                sNum = s;
+                fret = f;
+                break;
+              }
+            }
+          }
+          rawNotes.push({
+            time: cursorTime + evStartBeat * secPerBeat,
+            duration: durBeats * secPerBeat,
+            string: sNum,
+            fret,
+            technique: '',
+            lyric: ev.lyric,
+            lyric2: ev.lyric2,
+          });
+        }
+        localBeat = Math.max(localBeat + durBeats, evStartBeat + durBeats);
+      }
+
+      cursorTime += Math.max(barSec, localBeat * secPerBeat);
+    }
+  }
+
+  const normalized = normalizeLegacyRawScore(
+    {
+      title: ainote.meta?.title || '匯入樂譜',
+      section: ainote.meta?.artist || 'GuitarMaster',
+      bpm,
+      key: keyName,
+      timeSig,
+      duration: Math.max(cursorTime, 4),
+      chords: rawChords,
+      notes: rawNotes,
+    },
+    sourceLabel
+  );
+  normalized.subtitle = ainote.meta?.artist || normalized.subtitle;
+  normalized.keyName = keyName;
+  normalized.notes = normalized.notes.map((n, idx) => ({
+    ...n,
+    lyric: rawNotes[idx]?.lyric || n.lyric,
+    lyric2: rawNotes[idx]?.lyric2 || n.lyric2,
+  }));
+  normalized.rawAINote = ainote;
+  return normalized;
 }
 
 export function parseImportedScore(
@@ -290,19 +410,31 @@ export function parseImportedScore(
       rawJsonObj = null;
     }
 
-    const parsed = parseEcosystemJson(text) as {
-      format?: string;
-      formatLabel?: string;
-      song?: Parameters<typeof normalizeLegacyRawScore>[0];
-    };
-    const songObj = parsed?.song || (parsed as unknown as Parameters<typeof normalizeLegacyRawScore>[0]);
-    const normalized = normalizeLegacyRawScore(
-      songObj,
-      `匯入 JSON · ${parsed?.formatLabel || parsed?.format || 'json'}`
+    const isAINoteV1 = Boolean(
+      rawJsonObj && rawJsonObj.schemaVersion === 'ainote-song-v1' && Array.isArray(rawJsonObj.sections)
     );
 
+    let normalized: UnifiedScore;
+    try {
+      const parsed = parseEcosystemJson(text) as {
+        format?: string;
+        formatLabel?: string;
+        song?: Parameters<typeof normalizeLegacyRawScore>[0];
+      };
+      const songObj = parsed?.song || (parsed as unknown as Parameters<typeof normalizeLegacyRawScore>[0]);
+      normalized = normalizeLegacyRawScore(
+        songObj,
+        `匯入 JSON · ${parsed?.formatLabel || parsed?.format || 'json'}`
+      );
+    } catch (err) {
+      if (isAINoteV1) {
+        return parseAINoteV1Lenient(rawJsonObj as unknown as AINoteSongV1, '匯入 JSON · ainote-song-v1');
+      }
+      throw err;
+    }
+
     // Preserve full AINoteSongV1 (including lyrics, dual-line lyrics, sections, roadmap, chordLibrary!)
-    if (rawJsonObj && rawJsonObj.schemaVersion === 'ainote-song-v1' && Array.isArray(rawJsonObj.sections)) {
+    if (isAINoteV1) {
       const ainote = rawJsonObj as unknown as AINoteSongV1;
       normalized.rawAINote = ainote;
       if (ainote.meta?.artist) normalized.subtitle = ainote.meta.artist;

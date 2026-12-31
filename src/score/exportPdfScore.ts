@@ -21,6 +21,10 @@ export interface PdfScoreOptions {
   theme?: "light" | "dark" | "orange";
   /** 是否在頁面底部加入「自動捲動＋速度拉 Bar」控制列（列印時自動隱藏） */
   enableAutoScroll?: boolean;
+  /** 樂譜內文字體縮放比例（0.75 ~ 1.60，預設 1.0；變更時自動重排每行小節數） */
+  fontScale?: number;
+  /** 樂譜字型風格：classic（經典明體）| sans（現代黑體）| kaiti（手寫楷體）| round（圓體風格）| mono（等寬對齊） */
+  fontFamily?: "classic" | "sans" | "kaiti" | "round" | "mono";
 }
 
 export interface AlignedColumn {
@@ -401,39 +405,39 @@ function estimateChordWidthPx(
 export function computeColumnWidthsPx(
   cols: AlignedColumn[],
   chordMode: "both" | "degree" | "symbol",
-  baseColWidth = 19
+  baseColWidth = 19,
+  fontScale = 1.0
 ): number[] {
-  const widths = cols.map(() => baseColWidth);
-  const chordWidths = cols.map((c) => estimateChordWidthPx(c, chordMode));
+  const scaledBase = Math.round(baseColWidth * fontScale);
+  const widths = cols.map(() => scaledBase);
+  const chordWidths = cols.map((c) => Math.ceil(estimateChordWidthPx(c, chordMode) * fontScale));
 
   // 1. 確保每個含和弦的欄位在左右跨小節邊界時不會撞到鄰近小節的和弦
   for (let i = 0; i < cols.length; i++) {
     const cw = chordWidths[i];
     if (cw <= 0) continue;
-    // 若緊鄰小節左側（前無空格），至少留足一半以上寬度；若緊鄰小節右側亦然
     if (i === 0 || i === cols.length - 1) {
       const needed = Math.ceil(cw * 0.72);
       if (needed > widths[i]) widths[i] = needed;
     }
   }
 
-  // 2. 確保同小節內任意相鄰的兩個和弦不會重疊：
-  //    中心距 = widths[i]/2 + sum(widths[i+1..j-1]) + widths[j]/2 >= (cw[i] + cw[j]) / 2 + 6
+  // 2. 確保同小節內任意相鄰的兩個和弦不會重疊
   const chordIndices = cols
     .map((c, idx) => (c.chord ? idx : -1))
     .filter((idx) => idx >= 0);
 
+  const chordGap = Math.round(6 * fontScale);
   for (let k = 0; k + 1 < chordIndices.length; k++) {
     const i = chordIndices[k];
     const j = chordIndices[k + 1];
-    const requiredCenterDist = (chordWidths[i] + chordWidths[j]) / 2 + 6;
+    const requiredCenterDist = (chordWidths[i] + chordWidths[j]) / 2 + chordGap;
     let currentCenterDist = widths[i] / 2 + widths[j] / 2;
     for (let m = i + 1; m < j; m++) {
       currentCenterDist += widths[m];
     }
     if (currentCenterDist < requiredCenterDist) {
       const deficit = Math.ceil(requiredCenterDist - currentCenterDist);
-      // 平均分配到 i 與 j（以及中間欄位），若緊鄰 (j === i + 1) 直接平分加寬 i 與 j
       const leftAdd = Math.ceil(deficit);
       widths[i] += Math.ceil(leftAdd / 2);
       widths[j] += Math.floor(leftAdd / 2);
@@ -496,6 +500,36 @@ export function buildPrintableScoreHtml(
   const isDarkTheme = themeMode === "dark";
   const isOrangeTheme = themeMode === "orange";
   const enableAutoScroll = options.enableAutoScroll ?? false;
+  const fontScale = Math.max(0.75, Math.min(1.6, Number(options.fontScale) || 1.0));
+  const fontKey = options.fontFamily || "classic";
+  const FONT_PRESETS: Record<string, { body: string; num: string; title: string }> = {
+    classic: {
+      body: '"Songti TC", "Noto Serif TC", "PMingLiU", "PingFang TC", serif',
+      num: '"SF Mono", "Menlo", "Helvetica Neue", monospace',
+      title: '"Songti TC", "Noto Serif TC", "STSong", serif',
+    },
+    sans: {
+      body: '"PingFang TC", "Noto Sans TC", "Microsoft JhengHei", -apple-system, sans-serif',
+      num: '"PingFang TC", "Helvetica Neue", "Noto Sans TC", sans-serif',
+      title: '"PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif',
+    },
+    kaiti: {
+      body: '"Kaiti TC", "BiauKai", "STKaiti", "DFKai-SB", serif',
+      num: '"Kaiti TC", "BiauKai", "Georgia", serif',
+      title: '"Kaiti TC", "BiauKai", "STKaiti", serif',
+    },
+    round: {
+      body: '"Hiragino Maru Gothic ProN", "Yuanti TC", "PingFang TC", "Noto Sans TC", sans-serif',
+      num: '"Hiragino Maru Gothic ProN", "Yuanti TC", "Helvetica Neue", sans-serif',
+      title: '"Hiragino Maru Gothic ProN", "Yuanti TC", "PingFang TC", sans-serif',
+    },
+    mono: {
+      body: '"SF Mono", "Menlo", "Consolas", "PingFang TC", monospace',
+      num: '"SF Mono", "Menlo", "Consolas", monospace',
+      title: '"SF Mono", "Menlo", "PingFang TC", monospace',
+    },
+  };
+  const chosenFont = FONT_PRESETS[fontKey] || FONT_PRESETS.classic;
   const maxRowWidthPx = 740;
 
   const allMeasures = song.sections.flatMap((s) => s.measures || []);
@@ -519,7 +553,7 @@ export function buildPrintableScoreHtml(
         const tsChanged = ts !== prevTs;
         prevTs = ts;
         const cols = buildAlignedMeasureColumns(m, options, keyStr);
-        const colWidths = computeColumnWidthsPx(cols, chordMode, 19);
+        const colWidths = computeColumnWidthsPx(cols, chordMode, 19, fontScale);
         const barWidthPx = colWidths.reduce((a, b) => a + b, 0);
         return {
           measure: m,
@@ -700,8 +734,14 @@ export function buildPrintableScoreHtml(
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <title>${escapeHtml(meta.title)} - 新樂譜簡譜</title>
+  <title>${escapeHtml(meta.title)} - GuitarMaster 樂譜</title>
   <style>
+    :root {
+      --s: ${fontScale};
+      --gm-font-body: ${chosenFont.body};
+      --gm-font-num: ${chosenFont.num};
+      --gm-font-title: ${chosenFont.title};
+    }
     @page {
       size: A4 portrait;
       margin: 10mm 7mm 13mm 7mm;
@@ -712,7 +752,7 @@ export function buildPrintableScoreHtml(
         color: #000;
       }
       @bottom-right {
-        content: "● 新樂譜  " counter(page) "/" counter(pages);
+        content: "● GuitarMaster  " counter(page) "/" counter(pages);
         font-family: "Songti TC", "Noto Serif TC", serif;
         font-size: 8.5pt;
         font-weight: 700;
@@ -727,7 +767,7 @@ export function buildPrintableScoreHtml(
       padding: 0;
       background: #ffffff;
       color: #000000;
-      font-family: "Songti TC", "Noto Serif TC", "PMingLiU", "PingFang TC", serif;
+      font-family: var(--gm-font-body);
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
@@ -771,7 +811,7 @@ export function buildPrintableScoreHtml(
       font-weight: 900;
       letter-spacing: 2px;
       line-height: 1.15;
-      font-family: "Songti TC", "Noto Serif TC", "STSong", serif;
+      font-family: var(--gm-font-title);
     }
     .header-sub {
       margin-top: 3px;
@@ -792,10 +832,10 @@ export function buildPrintableScoreHtml(
       margin-bottom: 10px;
     }
     .section-heading {
-      font-size: 9.5pt;
+      font-size: calc(9.5pt * var(--s));
       font-weight: 700;
       color: #111;
-      margin: 6px 0 4px 2px;
+      margin: calc(6px * var(--s)) 0 calc(4px * var(--s)) 2px;
       letter-spacing: 0.4px;
       break-after: avoid;
       page-break-after: avoid;
@@ -804,7 +844,7 @@ export function buildPrintableScoreHtml(
       position: relative;
       display: flex;
       align-items: stretch;
-      margin-bottom: 11px;
+      margin-bottom: calc(11px * var(--s));
       padding-bottom: 2px;
       break-inside: avoid;
       page-break-inside: avoid;
@@ -813,7 +853,7 @@ export function buildPrintableScoreHtml(
       position: absolute;
       left: -2px;
       bottom: 2px;
-      font-size: 7pt;
+      font-size: calc(7pt * var(--s));
       font-weight: 700;
       font-family: "Helvetica Neue", Arial, sans-serif;
       color: #222;
@@ -837,15 +877,15 @@ export function buildPrintableScoreHtml(
       align-items: center;
       justify-content: center;
       font-family: "Helvetica Neue", Arial, sans-serif;
-      font-size: 12pt;
+      font-size: calc(12pt * var(--s));
       font-weight: 400;
       color: #000;
-      padding: 14px 4px 10px;
+      padding: calc(14px * var(--s)) calc(4px * var(--s)) calc(10px * var(--s));
       white-space: nowrap;
       line-height: 1;
     }
     .inline-meter {
-      font-size: 8.5pt;
+      font-size: calc(8.5pt * var(--s));
       font-weight: 800;
       margin-left: 2px;
       padding: 0 2px;
@@ -862,20 +902,20 @@ export function buildPrintableScoreHtml(
       display: flex;
       align-items: baseline;
       gap: 3px;
-      min-height: 12px;
+      min-height: calc(12px * var(--s));
       margin-bottom: 1px;
       overflow: hidden;
     }
     .bar-num {
       font-family: "Helvetica Neue", Arial, sans-serif;
-      font-size: 7pt;
+      font-size: calc(7pt * var(--s));
       font-weight: 700;
       color: #555;
       flex-shrink: 0;
     }
     .bar-cue-text {
       font-family: "Kaiti TC", "BiauKai", "Songti TC", serif;
-      font-size: 8pt;
+      font-size: calc(8pt * var(--s));
       font-weight: 600;
       color: #111;
       white-space: nowrap;
@@ -892,8 +932,8 @@ export function buildPrintableScoreHtml(
       display: flex;
       flex-direction: column;
       align-items: center;
-      width: 19px;
-      min-width: 19px;
+      width: calc(19px * var(--s));
+      min-width: calc(19px * var(--s));
       padding: 0;
     }
 
@@ -901,11 +941,11 @@ export function buildPrintableScoreHtml(
     .col-chord {
       position: relative;
       width: 100%;
-      min-height: 22px;
+      min-height: calc(22px * var(--s));
       display: flex;
       align-items: flex-end;
       justify-content: center;
-      margin-bottom: 9px;
+      margin-bottom: calc(9px * var(--s));
       overflow: visible;
     }
     .chord-frame {
@@ -925,7 +965,7 @@ export function buildPrintableScoreHtml(
       z-index: 2;
     }
     .chord-deg {
-      font-size: 7.2pt;
+      font-size: calc(7.2pt * var(--s));
       font-weight: 700;
       color: #000;
       padding-bottom: 0;
@@ -934,15 +974,15 @@ export function buildPrintableScoreHtml(
       text-align: center;
     }
     .chord-deg.chord-single {
-      font-size: 7.6pt;
+      font-size: calc(7.6pt * var(--s));
     }
     .chord-sym {
-      font-size: 6.8pt;
+      font-size: calc(6.8pt * var(--s));
       font-weight: 600;
       color: #333;
     }
     .chord-sym.chord-single {
-      font-size: 7.4pt;
+      font-size: calc(7.4pt * var(--s));
       font-weight: 700;
       color: #000;
     }
@@ -950,11 +990,11 @@ export function buildPrintableScoreHtml(
     /* 第 3 層：簡譜旋律與同拍相連減時線 */
     .col-melody {
       width: 100%;
-      min-height: 23px;
+      min-height: calc(23px * var(--s));
       display: flex;
       align-items: center;
       justify-content: center;
-      font-family: "SF Mono", "Menlo", "Helvetica Neue", monospace;
+      font-family: var(--gm-font-num);
     }
     .jp-cell {
       position: relative;
@@ -962,17 +1002,17 @@ export function buildPrintableScoreHtml(
       align-items: center;
       justify-content: center;
       width: 100%;
-      padding: 0 0 5px;
+      padding: 0 0 calc(5px * var(--s));
       line-height: 1;
     }
     /* 第一條減時線（八分音符）：同拍內相連 */
     .jp-cell.has-u1::before {
       content: "";
       position: absolute;
-      bottom: 2.5px;
+      bottom: calc(2.5px * var(--s));
       left: 16%;
       right: 16%;
-      height: 1.3px;
+      height: calc(1.3px * var(--s));
       background: #000;
     }
     .jp-cell.has-u1.u1-left::before {
@@ -988,7 +1028,7 @@ export function buildPrintableScoreHtml(
       bottom: 0;
       left: 16%;
       right: 16%;
-      height: 1.3px;
+      height: calc(1.3px * var(--s));
       background: #000;
     }
     .jp-cell.has-u2.u2-left::after {
@@ -1012,54 +1052,54 @@ export function buildPrintableScoreHtml(
       line-height: 1;
     }
     .jp-num, .jp-dash {
-      font-size: 12.5pt;
+      font-size: calc(12.5pt * var(--s));
       font-weight: 600;
       line-height: 1.05;
     }
     .jp-acc {
-      font-size: 7.5pt;
+      font-size: calc(7.5pt * var(--s));
       font-weight: 700;
       margin-right: 0.5px;
       align-self: flex-start;
     }
     .jp-dot {
-      font-size: 11pt;
+      font-size: calc(11pt * var(--s));
       font-weight: 800;
       margin-left: 1px;
     }
     .jp-dots-top {
       position: absolute;
-      top: -6.5px;
-      font-size: 6.5pt;
+      top: calc(-6.5px * var(--s));
+      font-size: calc(6.5pt * var(--s));
       line-height: 1;
       letter-spacing: -1px;
     }
     .jp-dots-bot {
       position: absolute;
-      bottom: -7.5px;
-      font-size: 6.5pt;
+      bottom: calc(-7.5px * var(--s));
+      font-size: calc(6.5pt * var(--s));
       line-height: 1;
       letter-spacing: -1px;
     }
     .jp-tie {
       position: absolute;
-      top: -9px;
-      left: -6px;
-      font-size: 8.5pt;
+      top: calc(-9px * var(--s));
+      left: calc(-6px * var(--s));
+      font-size: calc(8.5pt * var(--s));
       line-height: 1;
     }
     .jp-fermata {
       position: absolute;
-      top: -12px;
-      font-size: 9.5pt;
+      top: calc(-12px * var(--s));
+      font-size: calc(9.5pt * var(--s));
       line-height: 1;
     }
 
     /* 選用把位 */
     .col-tab {
-      min-height: 12px;
+      min-height: calc(12px * var(--s));
       font-family: ui-monospace, Menlo, monospace;
-      font-size: 6.8pt;
+      font-size: calc(6.8pt * var(--s));
       color: #333;
       margin-top: 1px;
       white-space: nowrap;
@@ -1067,9 +1107,9 @@ export function buildPrintableScoreHtml(
 
     /* 第 4 層：歌詞 */
     .col-lyric {
-      min-height: 14px;
-      margin-top: 2px;
-      font-size: 8.5pt;
+      min-height: calc(14px * var(--s));
+      margin-top: calc(2px * var(--s));
+      font-size: calc(8.5pt * var(--s));
       letter-spacing: -0.02em;
       line-height: 1.2;
       text-align: center;
@@ -1083,10 +1123,10 @@ export function buildPrintableScoreHtml(
 
     /* 第 5 層：貝斯根音線 */
     .col-bass {
-      min-height: 12px;
+      min-height: calc(12px * var(--s));
       margin-top: 1px;
       font-family: "Helvetica Neue", Arial, sans-serif;
-      font-size: 7pt;
+      font-size: calc(7pt * var(--s));
       font-weight: 600;
       color: #333;
       text-align: center;
@@ -1352,7 +1392,7 @@ export function buildPrintableScoreHtml(
 
     <footer class="sheet-footer">
       <div class="footer-page">(1)</div>
-      <div class="footer-brand">● 新樂譜</div>
+      <div class="footer-brand">● GuitarMaster</div>
     </footer>
   </div>
   ${

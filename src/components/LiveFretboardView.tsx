@@ -7,6 +7,8 @@ interface LiveFretboardViewProps {
   score: UnifiedScore;
   currentTime: number;
   activeChord: UnifiedChord | null;
+  showTab?: boolean;
+  showFretboard?: boolean;
   onSelectNote: (note: UnifiedNote) => void;
   onFretClick: (midi: number) => void;
 }
@@ -30,6 +32,8 @@ export const LiveFretboardView: React.FC<LiveFretboardViewProps> = ({
   score,
   currentTime,
   activeChord,
+  showTab = true,
+  showFretboard = true,
   onSelectNote,
   onFretClick,
 }) => {
@@ -201,6 +205,7 @@ export const LiveFretboardView: React.FC<LiveFretboardViewProps> = ({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* AINotes-style Pro Interactive TAB Canvas (Matching Image 1) */}
+      {showTab && (
       <div
         style={{
           background: '#090E18',
@@ -643,11 +648,13 @@ export const LiveFretboardView: React.FC<LiveFretboardViewProps> = ({
           <span style={{ fontSize: 11.5, color: '#6E7F9C' }}>點擊任意音符可立即跳轉並試聽</span>
         </div>
       </div>
+      )}
 
       {/* Live Horizontal Guitar Fretboard */}
+      {showFretboard && (
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: 13.5, fontWeight: 700, color: '#9CC1FF' }}>即時吉他指板</span>
+          <span style={{ fontSize: 13.5, fontWeight: 700, color: '#9CC1FF' }}>吉他指板</span>
           <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
             藍點＝當前演奏音符 · 金框＝伴奏和弦把位
           </span>
@@ -661,6 +668,7 @@ export const LiveFretboardView: React.FC<LiveFretboardViewProps> = ({
           onNoteClick={(_s, _f, midi) => onFretClick(midi)}
         />
       </div>
+      )}
     </div>
   );
 };

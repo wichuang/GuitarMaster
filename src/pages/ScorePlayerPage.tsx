@@ -14,6 +14,8 @@ import {
   X,
   Guitar,
   Box,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   BUILTIN_SCORES,
@@ -23,6 +25,7 @@ import {
   UnifiedScore,
   exportScoreToAsciiTab,
   findNearestBarreVoicing,
+  formatScoreTime,
   parseImportedScore,
 } from '../score/unifiedScore';
 import {
@@ -40,9 +43,9 @@ import { ScoreHudCard } from '../components/ScoreHudCard';
 import { LiveFretboardView } from '../components/LiveFretboardView';
 import {
   DEFAULT_3D_SETTINGS,
-  PRESET_3D_ACOUSTIC,
-  PRESET_3D_ELECTRIC,
+  PRESET_3D_ORIENTATION,
   ThreeDFretboardView,
+  ThreeDOrientation,
   ThreeDSettings,
 } from '../components/ThreeDFretboardView';
 import { FavoriteItem } from '../components/MenuModal';
@@ -84,6 +87,14 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
   // 3D-only settings (only rendered in UI when viewMode === '3d')
   const [threeDSettings, setThreeDSettings] = useState<ThreeDSettings>({ ...DEFAULT_3D_SETTINGS });
   const [recordingMode, setRecordingMode] = useState<boolean>(false);
+
+  // Per-section visibility toggles (Image 2 & Image 3)
+  const [showControls, setShowControls] = useState<boolean>(true);
+  const [showLiveTab, setShowLiveTab] = useState<boolean>(true);
+  const [showLiveFretboard, setShowLiveFretboard] = useState<boolean>(true);
+  const [showThreeDStage, setShowThreeDStage] = useState<boolean>(true);
+  const [showThreeDSettings, setShowThreeDSettings] = useState<boolean>(true);
+  const [showHud, setShowHud] = useState<boolean>(true);
 
   // Modals
   const [showImportModal, setShowImportModal] = useState<boolean>(false);
@@ -266,21 +277,29 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
             triggeredNotesRef.current.add(n.id);
             const prevNote = i > 0 ? score.notes[i - 1] : null;
             const art: Articulation =
-              n.technique === 'h' || n.technique === 'p' || n.technique === '/' || n.technique === 'b'
+              n.technique === 'h' ||
+              n.technique === 'p' ||
+              n.technique === '/' ||
+              n.technique === '\\' ||
+              n.technique === 'b' ||
+              n.technique === 'x' ||
+              n.technique === 'g'
                 ? n.technique
                 : n.technique === '~'
                 ? 'v'
                 : 'normal';
+            const scaledDur = Math.max(0.24, n.duration / playbackRate);
             audioEngine.playGuitarNote(
               n.midi,
               guitarTone,
               undefined,
-              Math.max(0.28, n.duration / playbackRate),
-              n.technique === 'g' ? 0.42 : 0.84,
+              scaledDur,
+              n.technique === 'g' ? 0.40 : 0.88,
               {
                 technique: art,
-                fromMidi: art === '/' && prevNote ? prevNote.midi : undefined,
-                vibrato: n.technique === '~' || n.duration >= 0.9,
+                fromMidi: (art === '/' || art === '\\') && prevNote ? prevNote.midi : undefined,
+                vibrato: n.technique === '~' || scaledDur >= 0.85,
+                sustain: scaledDur >= 0.75 || n.technique === '~',
               }
             );
           }
@@ -393,14 +412,14 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
         className="card card-tight"
         style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}
       >
-        {/* View Mode Switcher: 即時吉他指板 vs 3D 直式吉他 */}
-        <div className="segmented" style={{ width: 260 }}>
+        {/* View Mode Switcher: 吉他指板 vs 3D 吉他 */}
+        <div className="segmented" style={{ width: 240 }}>
           <button
             className={`segmented-btn ${viewMode === 'live' ? 'active-blue' : ''}`}
             onClick={() => setViewMode('live')}
           >
             <Guitar size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-            即時吉他指板
+            吉他指板
           </button>
           <button
             className={`segmented-btn ${viewMode === '3d' ? 'active-blue' : ''}`}
@@ -477,207 +496,317 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
         </div>
       </div>
 
-      {/* GuitarMaster-style Unified Audio & Playback Control Card */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '76px 1fr 1fr', gap: 8 }}>
-          <div>
-            <div className="field-label">拍號</div>
-            <select
-              className="select-box"
-              value={timeSig}
-              onChange={(e) => setTimeSig(e.target.value as '4/4' | '3/4' | '6/8')}
-            >
-              <option value="4/4">4/4</option>
-              <option value="3/4">3/4</option>
-              <option value="6/8">6/8</option>
-            </select>
-          </div>
-          <div>
-            <div className="field-label">節奏</div>
-            <select
-              className="select-box"
-              value={rhythmStyle}
-              onChange={(e) => setRhythmStyle(e.target.value)}
-            >
-              {RHYTHM_STYLES.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <div className="field-label">吉他</div>
-            <select
-              className="select-box"
-              value={guitarTone}
-              onChange={(e) => {
-                const next = e.target.value as GuitarTone;
-                setGuitarTone(next);
-                void audioEngine.preloadTone(next);
-              }}
-            >
-              {GUITAR_TONE_OPTIONS.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Speed / Strum Pattern / Drum Mixer */}
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-            <span className="field-label" style={{ marginBottom: 0 }}>
-              速度（{Math.round(score.bpm * playbackRate)} BPM · {playbackRate.toFixed(2)}x）
-            </span>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-              <span style={{ color: 'var(--text-secondary)' }}>刷弦型：</span>
-              <select
-                value={activeStrumPattern.id}
-                onChange={(e) => setStrumPatternId(e.target.value)}
-                style={{
-                  background: '#192233',
-                  border: '1px solid var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                  borderRadius: 8,
-                  padding: '2px 8px',
-                  fontSize: 12,
-                }}
-              >
-                {PRESET_STRUM_PATTERNS.filter((p) => p.timeSig === timeSig).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.shortLabel}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <input
-              type="range"
-              min={0.5}
-              max={1.5}
-              step={0.05}
-              value={playbackRate}
-              onChange={(e) => setPlaybackRate(Number(e.target.value))}
-              className="slider"
-            />
-            <span style={{ fontSize: 13.5, fontWeight: 700, minWidth: 42, textAlign: 'right' }}>
-              {playbackRate.toFixed(2)}x
-            </span>
-            <button
-              className="btn btn-icon btn-outline-active"
-              title="鼓組與音量混音"
-              onClick={() => setShowMixerModal(true)}
-            >
-              <Drum size={16} />
-            </button>
-          </div>
-        </div>
-
-        {/* Transport Bar */}
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          <button className="btn btn-sm" onClick={() => seekTo(0)} title="從頭開始">
-            <RotateCcw size={13} /> 從頭
-          </button>
-          <button className="btn btn-sm" onClick={() => seekTo(currentTime - 5)} title="倒退 5 秒">
-            <Rewind size={13} /> -5s
-          </button>
+      {/* Section Visibility Toggle Bar (Toggle any block in Live / 3D mode) */}
+      <div
+        className="card card-tight"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          flexWrap: 'wrap',
+          padding: '8px 12px',
+        }}
+      >
+        <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 700, marginRight: 2 }}>
+          區塊顯示：
+        </span>
+        {(
+          viewMode === 'live'
+            ? [
+                { label: '播放與音色控制', active: showControls, toggle: () => setShowControls((v) => !v) },
+                { label: '互動六線譜', active: showLiveTab, toggle: () => setShowLiveTab((v) => !v) },
+                { label: '吉他指板', active: showLiveFretboard, toggle: () => setShowLiveFretboard((v) => !v) },
+                { label: '和弦與進度資訊', active: showHud, toggle: () => setShowHud((v) => !v) },
+              ]
+            : [
+                { label: '播放與音色控制', active: showControls, toggle: () => setShowControls((v) => !v) },
+                { label: '3D 吉他舞台', active: showThreeDStage, toggle: () => setShowThreeDStage((v) => !v) },
+                { label: '3D 舞台設定', active: showThreeDSettings, toggle: () => setShowThreeDSettings((v) => !v) },
+                { label: '和弦與進度資訊', active: showHud, toggle: () => setShowHud((v) => !v) },
+              ]
+        ).map((item) => (
           <button
-            className={`btn btn-sm ${isPlaying ? 'btn-primary' : 'btn-outline-active'}`}
-            style={{ minWidth: 84 }}
-            onClick={() => setIsPlaying((p) => !p)}
+            key={item.label}
+            className={`btn btn-sm ${item.active ? 'btn-outline-active' : ''}`}
+            style={{
+              height: 28,
+              fontSize: 12,
+              opacity: item.active ? 1 : 0.55,
+            }}
+            onClick={item.toggle}
           >
-            {isPlaying ? <Square size={13} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
-            {isPlaying ? '暫停' : '播放'}
+            {item.active ? <Eye size={12} /> : <EyeOff size={12} />}
+            {item.label}
           </button>
-          <button className="btn btn-sm" onClick={() => seekTo(currentTime + 5)} title="前進 5 秒">
-            <FastForward size={13} /> +5s
-          </button>
-          <button
-            className={`btn btn-sm ${loop ? 'btn-outline-active' : ''}`}
-            onClick={() => setLoop((v) => !v)}
-          >
-            <Repeat size={13} /> 循環
-          </button>
-          <button
-            className={`btn btn-sm ${enableLeadAudio ? 'btn-outline-active' : ''}`}
-            onClick={() => setEnableLeadAudio((v) => !v)}
-          >
-            主奏音
-          </button>
-          <button
-            className={`btn btn-sm ${enableChordStrum ? 'btn-outline-active' : ''}`}
-            onClick={() => setEnableChordStrum((v) => !v)}
-          >
-            和弦掃弦
-          </button>
-          <button
-            className={`btn btn-sm ${enableDrums ? 'btn-outline-active' : ''}`}
-            onClick={() => setEnableDrums((v) => !v)}
-          >
-            節奏鼓
-          </button>
-        </div>
+        ))}
       </div>
 
-      {/* Preserved Image 3: Live Song HUD Card */}
-      <ScoreHudCard
-        score={score}
-        currentTime={currentTime}
-        activeChord={activeChord}
-        nextChord={nextChord}
-        activeNote={activeNote}
-        playbackRate={playbackRate}
-        onCycleSpeed={() => {
-          const idx = SPEEDS.findIndex((s) => Math.abs(s - playbackRate) < 0.03);
-          setPlaybackRate(SPEEDS[(idx + 1) % SPEEDS.length]);
-        }}
-        onSeek={seekTo}
-      />
+      {/* GuitarMaster-style Unified Audio & Playback Control Card (Compact 1-row params + Transport + Beat/Progress Bar) */}
+      {showControls && (() => {
+        const beatsPerBar = timeSig === '3/4' ? 3 : timeSig === '6/8' ? 6 : 4;
+        const secPerBeat = 60 / Math.max(30, score.bpm);
+        const totalBeats = currentTime / secPerBeat;
+        const currentBar = Math.floor(totalBeats / beatsPerBar) + 1;
+        const currentBeatInBar = Math.floor(totalBeats % beatsPerBar);
+
+        return (
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {/* Row 1: Compact Single-Row Parameters (拍號 / 節奏 / 吉他 / 刷弦型 / 速度拉Bar / 混音) */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'flex-end',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ width: 64, flexShrink: 0 }}>
+                <div className="field-label" style={{ fontSize: 11, marginBottom: 3 }}>拍號</div>
+                <select
+                  className="select-box"
+                  style={{ height: 34, fontSize: 12.5, padding: '0 22px 0 8px' }}
+                  value={timeSig}
+                  onChange={(e) => setTimeSig(e.target.value as '4/4' | '3/4' | '6/8')}
+                >
+                  <option value="4/4">4/4</option>
+                  <option value="3/4">3/4</option>
+                  <option value="6/8">6/8</option>
+                </select>
+              </div>
+
+              <div style={{ width: 116, flexShrink: 0 }}>
+                <div className="field-label" style={{ fontSize: 11, marginBottom: 3 }}>節奏</div>
+                <select
+                  className="select-box"
+                  style={{ height: 34, fontSize: 12.5, padding: '0 24px 0 8px' }}
+                  value={rhythmStyle}
+                  onChange={(e) => setRhythmStyle(e.target.value)}
+                >
+                  {RHYTHM_STYLES.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ width: 112, flexShrink: 0 }}>
+                <div className="field-label" style={{ fontSize: 11, marginBottom: 3 }}>吉他</div>
+                <select
+                  className="select-box"
+                  style={{ height: 34, fontSize: 12.5, padding: '0 24px 0 8px' }}
+                  value={guitarTone}
+                  onChange={(e) => {
+                    const next = e.target.value as GuitarTone;
+                    setGuitarTone(next);
+                    void audioEngine.preloadTone(next);
+                  }}
+                >
+                  {GUITAR_TONE_OPTIONS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ width: 102, flexShrink: 0 }}>
+                <div className="field-label" style={{ fontSize: 11, marginBottom: 3 }}>刷弦型</div>
+                <select
+                  className="select-box"
+                  style={{ height: 34, fontSize: 12, padding: '0 22px 0 8px' }}
+                  value={activeStrumPattern.id}
+                  onChange={(e) => setStrumPatternId(e.target.value)}
+                >
+                  {PRESET_STRUM_PATTERNS.filter((p) => p.timeSig === timeSig).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.shortLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Compact Speed Slider */}
+              <div style={{ flex: '1 1 160px', maxWidth: 230, minWidth: 145 }}>
+                <div
+                  className="field-label"
+                  style={{
+                    fontSize: 11,
+                    marginBottom: 3,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <span>速度 {Math.round(score.bpm * playbackRate)} BPM</span>
+                  <span style={{ color: '#9CC1FF', fontWeight: 700 }}>{playbackRate.toFixed(2)}x</span>
+                </div>
+                <div style={{ height: 34, display: 'flex', alignItems: 'center' }}>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={1.5}
+                    step={0.05}
+                    value={playbackRate}
+                    onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                    className="slider"
+                  />
+                </div>
+              </div>
+
+              {/* Mixer Button aligned with controls */}
+              <div style={{ flexShrink: 0 }}>
+                <div className="field-label" style={{ fontSize: 11, marginBottom: 3 }}>混音</div>
+                <button
+                  className="btn btn-outline-active"
+                  style={{ height: 34, padding: '0 10px', fontSize: 12 }}
+                  title="鼓組與音量混音"
+                  onClick={() => setShowMixerModal(true)}
+                >
+                  <Drum size={15} />
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Transport Bar */}
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button className="btn btn-sm" onClick={() => seekTo(0)} title="從頭開始">
+                <RotateCcw size={13} /> 從頭
+              </button>
+              <button className="btn btn-sm" onClick={() => seekTo(currentTime - 5)} title="倒退 5 秒">
+                <Rewind size={13} /> -5s
+              </button>
+              <button
+                className={`btn btn-sm ${isPlaying ? 'btn-primary' : 'btn-outline-active'}`}
+                style={{ minWidth: 84 }}
+                onClick={() => setIsPlaying((p) => !p)}
+              >
+                {isPlaying ? <Square size={13} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
+                {isPlaying ? '暫停' : '播放'}
+              </button>
+              <button className="btn btn-sm" onClick={() => seekTo(currentTime + 5)} title="前進 5 秒">
+                <FastForward size={13} /> +5s
+              </button>
+              <button
+                className={`btn btn-sm ${loop ? 'btn-outline-active' : ''}`}
+                onClick={() => setLoop((v) => !v)}
+              >
+                <Repeat size={13} /> 循環
+              </button>
+              <button
+                className={`btn btn-sm ${enableLeadAudio ? 'btn-outline-active' : ''}`}
+                onClick={() => setEnableLeadAudio((v) => !v)}
+              >
+                主奏音
+              </button>
+              <button
+                className={`btn btn-sm ${enableChordStrum ? 'btn-outline-active' : ''}`}
+                onClick={() => setEnableChordStrum((v) => !v)}
+              >
+                和弦掃弦
+              </button>
+              <button
+                className={`btn btn-sm ${enableDrums ? 'btn-outline-active' : ''}`}
+                onClick={() => setEnableDrums((v) => !v)}
+              >
+                節奏鼓
+              </button>
+            </div>
+
+            {/* Row 3: Beat Dots + Bar/Timecode + Progress Scrubber (Moved from ScoreHudCard Image 3) */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, paddingTop: 2, borderTop: '1px solid var(--border-subtle)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <strong style={{ color: '#E8EEF8' }}>{timeSig}</strong>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    {Array.from({ length: beatsPerBar }).map((_, b) => (
+                      <span
+                        key={b}
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: 999,
+                          background: b === currentBeatInBar ? '#F5C953' : '#2C3A52',
+                          boxShadow: b === currentBeatInBar ? '0 0 8px rgba(245, 201, 83, 0.7)' : 'none',
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 10, color: 'var(--text-secondary)', fontFamily: 'ui-monospace, monospace' }}>
+                  <span style={{ color: '#E8EEF8', fontWeight: 600 }}>
+                    第 {String(currentBar).padStart(2, '0')} 小節
+                  </span>
+                  <span>
+                    {formatScoreTime(currentTime)} / {formatScoreTime(score.duration)}
+                  </span>
+                </div>
+              </div>
+
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0.1, score.duration)}
+                step={0.05}
+                value={Math.min(currentTime, score.duration)}
+                onChange={(e) => seekTo(Number(e.target.value))}
+                className="slider"
+              />
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Active View Mode Stage */}
       {viewMode === 'live' ? (
-        <LiveFretboardView
-          score={score}
-          currentTime={currentTime}
-          activeChord={activeChord}
-          onSelectNote={(n) => {
-            seekTo(n.time);
-            audioEngine.playGuitarNote(n.midi, guitarTone, undefined, 0.9, 0.85);
-          }}
-          onFretClick={(midi) => audioEngine.playGuitarNote(midi, guitarTone)}
-        />
+        (showLiveTab || showLiveFretboard) && (
+          <LiveFretboardView
+            score={score}
+            currentTime={currentTime}
+            activeChord={activeChord}
+            showTab={showLiveTab}
+            showFretboard={showLiveFretboard}
+            onSelectNote={(n) => {
+              seekTo(n.time);
+              audioEngine.playGuitarNote(n.midi, guitarTone, undefined, 0.9, 0.85);
+            }}
+            onFretClick={(midi) => audioEngine.playGuitarNote(midi, guitarTone)}
+          />
+        )
       ) : (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'minmax(0, 1.65fr) minmax(240px, 280px)',
-            gap: 12,
-            alignItems: 'start',
-          }}
-        >
-          {/* Large 3D Perspective Guitar Stage */}
-          <div className="card" style={{ padding: 10 }}>
-            <ThreeDFretboardView
-              score={score}
-              currentTime={currentTime}
-              activeChord={activeChord}
-              settings={threeDSettings}
-              recordingMode={recordingMode}
-              onExitRecordingMode={() => setRecordingMode(false)}
-              onNoteClick={(n) => {
-                seekTo(n.time);
-                audioEngine.playGuitarNote(n.midi, guitarTone, undefined, 0.9, 0.85);
-              }}
-            />
-          </div>
+        (showThreeDStage || showThreeDSettings) && (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns:
+                showThreeDStage && showThreeDSettings
+                  ? 'minmax(0, 1.65fr) minmax(240px, 280px)'
+                  : '1fr',
+              gap: 12,
+              alignItems: 'start',
+            }}
+          >
+            {/* Large 3D Perspective Guitar Stage */}
+            {showThreeDStage && (
+              <div className="card" style={{ padding: 10 }}>
+                <ThreeDFretboardView
+                  score={score}
+                  currentTime={currentTime}
+                  activeChord={activeChord}
+                  settings={threeDSettings}
+                  recordingMode={recordingMode}
+                  onExitRecordingMode={() => setRecordingMode(false)}
+                  onNoteClick={(n) => {
+                    seekTo(n.time);
+                    audioEngine.playGuitarNote(n.midi, guitarTone, undefined, 0.9, 0.85);
+                  }}
+                />
+              </div>
+            )}
 
-          {/* Compact 3D-Only Perspective & Stage Parameters (narrower panel so guitar is much bigger!) */}
-          <div className="card card-tight" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {/* Compact 3D-Only Perspective & Stage Parameters (narrower panel so guitar is much bigger!) */}
+            {showThreeDSettings && (
+              <div className="card card-tight" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: 13.5, fontWeight: 700, color: '#9CC1FF' }}>3D 吉他與舞台設定</span>
               <button
@@ -686,7 +815,7 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
                 onClick={() =>
                   setThreeDSettings((prev) => ({
                     ...prev,
-                    ...(prev.guitarStyle === 'acoustic-cutaway' ? PRESET_3D_ACOUSTIC : PRESET_3D_ELECTRIC),
+                    ...PRESET_3D_ORIENTATION[prev.orientation || 'right'],
                   }))
                 }
               >
@@ -694,28 +823,53 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
               </button>
             </div>
 
-            {/* Guitar Appearance Style Switch: Electric Left vs Acoustic Left (Image 2) */}
+            {/* Guitar Appearance (Acoustic vs Electric) */}
             <div>
-              <div className="field-label">吉他外觀與方向</div>
+              <div className="field-label">吉他外觀</div>
               <div className="segmented">
-                <button
-                  className={`segmented-btn ${threeDSettings.guitarStyle === 'electric-left' ? 'active-blue' : ''}`}
-                  style={{ fontSize: 12, padding: '6px 4px' }}
-                  onClick={() =>
-                    setThreeDSettings((prev) => ({ ...prev, ...PRESET_3D_ELECTRIC }))
-                  }
-                >
-                  電吉他左向
-                </button>
                 <button
                   className={`segmented-btn ${threeDSettings.guitarStyle === 'acoustic-cutaway' ? 'active-blue' : ''}`}
                   style={{ fontSize: 12, padding: '6px 4px' }}
                   onClick={() =>
-                    setThreeDSettings((prev) => ({ ...prev, ...PRESET_3D_ACOUSTIC }))
+                    setThreeDSettings((prev) => ({ ...prev, guitarStyle: 'acoustic-cutaway' }))
                   }
                 >
-                  木吉他左向
+                  木吉他
                 </button>
+                <button
+                  className={`segmented-btn ${threeDSettings.guitarStyle === 'electric-left' ? 'active-blue' : ''}`}
+                  style={{ fontSize: 12, padding: '6px 4px' }}
+                  onClick={() =>
+                    setThreeDSettings((prev) => ({ ...prev, guitarStyle: 'electric-left' }))
+                  }
+                >
+                  電吉他
+                </button>
+              </div>
+            </div>
+
+            {/* Guitar Orientation: 左向 / 右向 / 直式 (all consistently showing frets 1–15) */}
+            <div>
+              <div className="field-label">方向（1–15 格可視）</div>
+              <div className="segmented">
+                {(
+                  [
+                    ['left', '左向'],
+                    ['right', '右向'],
+                    ['vertical', '直式'],
+                  ] as [ThreeDOrientation, string][]
+                ).map(([ori, lbl]) => (
+                  <button
+                    key={ori}
+                    className={`segmented-btn ${threeDSettings.orientation === ori ? 'active-blue' : ''}`}
+                    style={{ fontSize: 12, padding: '6px 4px' }}
+                    onClick={() =>
+                      setThreeDSettings((prev) => ({ ...prev, ...PRESET_3D_ORIENTATION[ori] }))
+                    }
+                  >
+                    {lbl}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -734,8 +888,8 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
               [
                 ['perspective', '透視深度', 500, 1400, 10, 'px'],
                 ['rotateX', '俯仰角 (X)', 0, 60, 1, '°'],
-                ['rotateZ', '斜轉角 (Z)', -80, 75, 1, '°'],
-                ['scale', '縮放比例', 0.65, 1.6, 0.02, 'x'],
+                ['rotateZ', '斜轉角 (Z)', -90, 90, 1, '°'],
+                ['scale', '縮放比例', 0.45, 1.6, 0.02, 'x'],
                 ['offsetX', '水平偏移', -240, 240, 4, 'px'],
                 ['offsetY', '垂直偏移', -120, 260, 4, 'px'],
               ] as const
@@ -825,7 +979,24 @@ export const ScorePlayerPage: React.FC<ScorePlayerPageProps> = ({
               <Video size={14} /> 進入純淨預覽 / 錄影模式
             </button>
           </div>
+            )}
         </div>
+        )
+      )}
+
+      {/* Moved to Bottom (Image 1): Live Song HUD Card */}
+      {showHud && (
+        <ScoreHudCard
+          score={score}
+          activeChord={activeChord}
+          nextChord={nextChord}
+          activeNote={activeNote}
+          playbackRate={playbackRate}
+          onCycleSpeed={() => {
+            const idx = SPEEDS.findIndex((s) => Math.abs(s - playbackRate) < 0.03);
+            setPlaybackRate(SPEEDS[(idx + 1) % SPEEDS.length]);
+          }}
+        />
       )}
 
       {/* Multi-format Score Import Modal */}
