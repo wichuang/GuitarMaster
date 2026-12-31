@@ -9,6 +9,7 @@
     "preview": "vite preview --host"
   },
   "dependencies": {
+    "@coderline/alphatab": "^1.10.0",
     "lucide-react": "^0.469.0",
     "opencc-js": "^1.4.2",
     "react": "^19.0.0",

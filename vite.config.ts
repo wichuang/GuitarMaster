@@ -98,6 +98,9 @@ function favoritesSyncPlugin(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [react(), favoritesSyncPlugin()],
+  optimizeDeps: {
+    exclude: ['@coderline/alphatab'],
+  },
   server: {
     host: true,
     port: 5173,

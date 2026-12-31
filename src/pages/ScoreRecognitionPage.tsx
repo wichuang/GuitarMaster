@@ -40,6 +40,7 @@ import {
 } from '../score/exportPdfScore';
 import { FullPageScoreEditor } from '../components/FullPageScoreEditor';
 import { convertScoreToTraditional } from '../utils/zhConvert';
+import { parseGuitarProFileInBrowser } from '../score/guitarProBrowser';
 
 interface ScoreRecognitionPageProps {
   isLocalHost?: boolean;
@@ -313,29 +314,38 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
     }
   };
 
-  // Tab 3: External file upload (Guitar Pro / MusicXML / TAB / Jianpu / JSON)
+  // Tab 3: External file upload (Guitar Pro / MusicXML / TAB / Jianpu / JSON — 100% browser-native!)
   const handleExternalFileUpload = async (file: File) => {
     setErrorMsg(null);
     const lower = file.name.toLowerCase();
-    if (lower.endsWith('.gp3') || lower.endsWith('.gp4') || lower.endsWith('.gp5') || lower.endsWith('.gp')) {
+    if (
+      lower.endsWith('.gp3') ||
+      lower.endsWith('.gp4') ||
+      lower.endsWith('.gp5') ||
+      lower.endsWith('.gpx') ||
+      lower.endsWith('.gp')
+    ) {
       setLoading(true);
       try {
-        const fd = new FormData();
-        fd.append('file', file);
-        const res = await fetch('/api/ai/parse/guitarpro', { method: 'POST', body: fd });
-        const rawText = await res.text();
-        if (!rawText) throw new Error('AI 後端未回應，請確認 GuitarMaster 後端已啟動。');
-        const parsed = JSON.parse(rawText);
-        if (!res.ok) throw new Error(parsed.detail || `HTTP ${res.status}`);
-        const next = convertAiAnalyzeResponseToScore(parsed);
+        const parsed = await parseGuitarProFileInBrowser(file);
+        const next = convertAiAnalyzeResponseToScore({
+          title: parsed.title,
+          bpm: parsed.bpm,
+          key: parsed.key,
+          timeSig: parsed.timeSig,
+          engine: parsed.engine,
+          notes: parsed.notes,
+          chords: parsed.chords,
+          duration: parsed.duration,
+        });
         setScore(next);
-        if (Array.isArray(parsed.tracks)) {
+        if (parsed.tracks.length > 0) {
           setGpTracks(parsed.tracks);
-          setGpMeta({ title: parsed.title || file.name, bpm: parsed.bpm || 100, key: parsed.key || 'C' });
+          setGpMeta({ title: parsed.title, bpm: parsed.bpm, key: parsed.key });
         } else {
           setGpTracks([]);
         }
-        showToast(`已載入 Guitar Pro：${next.title}（${next.notes.length} 音符）`);
+        showToast(`已載入 Guitar Pro：${next.title}（${next.notes.length} 音符 · 共 ${parsed.tracks.length} 音軌）`);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'Guitar Pro 解析失敗');
       } finally {
@@ -865,12 +875,12 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
               className="btn btn-primary btn-sm"
               onClick={() => extFileInputRef.current?.click()}
             >
-              <Upload size={13} /> 選擇檔案 (.gp3/.gp4/.gp5/.gp/.xml/.tab/.json)
+              <Upload size={13} /> 選擇檔案 (.gp3/.gp4/.gp5/.gpx/.gp/.xml/.tab/.json)
             </button>
             <input
               ref={extFileInputRef}
               type="file"
-              accept=".gp3,.gp4,.gp5,.gp,.xml,.musicxml,.abc,.tab,.txt,.json"
+              accept=".gp3,.gp4,.gp5,.gpx,.gp,.xml,.musicxml,.abc,.tab,.txt,.json"
               style={{ display: 'none' }}
               onChange={(e) => {
                 const f = e.target.files?.[0];
