@@ -41,11 +41,13 @@ import {
 import { FullPageScoreEditor } from '../components/FullPageScoreEditor';
 import { convertScoreToTraditional } from '../utils/zhConvert';
 import { parseGuitarProFileInBrowser } from '../score/guitarProBrowser';
+import { OriginalSourceRef } from '../utils/originalViewer';
 
 interface ScoreRecognitionPageProps {
   isLocalHost?: boolean;
   onSendToPlayer: (score: UnifiedScore) => void;
   onSaveFavorite: (title: string, detail: string, data?: Record<string, unknown>) => void;
+  onDirtyChange?: (dirty: boolean) => void;
   showToast: (msg: string) => void;
 }
 
@@ -55,11 +57,16 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
   isLocalHost = true,
   onSendToPlayer,
   onSaveFavorite,
+  onDirtyChange,
   showToast,
 }) => {
   const [activeTab, setActiveTab] = useState<RecognitionTab>(isLocalHost ? 'video' : 'import');
   const [sourceCollapsed, setSourceCollapsed] = useState<boolean>(false);
   const [score, setScore] = useState<UnifiedScore>(BUILTIN_SCORES[0]);
+  const [savedSnapshot, setSavedSnapshot] = useState<UnifiedScore>(BUILTIN_SCORES[0]);
+  const [isDirty, setIsDirty] = useState<boolean>(false);
+  const [originalSource, setOriginalSource] = useState<OriginalSourceRef | null>(null);
+  const [pendingUnsaved, setPendingUnsaved] = useState<{ label: string; run: () => void } | null>(null);
 
   // Backend & Google Drive status
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
@@ -214,6 +221,66 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
     });
   };
 
+  // Sync dirty state with parent App & browser beforeunload protection
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
+
+  const loadFreshScore = (next: UnifiedScore, orig?: OriginalSourceRef | null) => {
+    setScore(next);
+    setSavedSnapshot(next);
+    setIsDirty(false);
+    if (orig !== undefined) {
+      setOriginalSource(orig);
+    }
+  };
+
+  const handleEditorChange = (next: UnifiedScore) => {
+    setScore(next);
+    setIsDirty(true);
+  };
+
+  const guardUnsaved = (label: string, run: () => void) => {
+    if (!isDirty) {
+      run();
+      return;
+    }
+    setPendingUnsaved({ label, run });
+  };
+
+  const archiveOriginalToBackend = async (params: {
+    category: 'video_audio' | 'ocr_images' | 'imports';
+    file?: File | null;
+    sourceUrl?: string;
+    title?: string;
+  }): Promise<{ savedPath?: string; viewUrl?: string } | null> => {
+    if (!isLocalHost || backendOnline === false) return null;
+    try {
+      const fd = new FormData();
+      fd.append('category', params.category);
+      if (customSaveDir.trim()) fd.append('custom_dir', customSaveDir.trim());
+      if (params.file) fd.append('file', params.file);
+      if (params.sourceUrl) fd.append('source_url', params.sourceUrl);
+      if (params.title) fd.append('title', params.title);
+      const res = await fetch('/api/ai/storage/archive-original', { method: 'POST', body: fd });
+      if (!res.ok) return null;
+      const d = await res.json();
+      return { savedPath: d.savedPath, viewUrl: d.viewUrl };
+    } catch {
+      return null;
+    }
+  };
+
   // Tab 1: Video / Audio Analyze
   const handleAnalyzeVideo = async () => {
     setErrorMsg(null);
@@ -264,8 +331,38 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
       const parsed = JSON.parse(rawText);
       if (!res.ok) throw new Error(parsed.detail || parsed.error || `HTTP ${res.status}`);
       const next = convertAiAnalyzeResponseToScore(parsed);
-      setScore(next);
-      showToast(`影片／音檔辨識完成：${next.title}（${next.notes.length} 音符）`);
+
+      // Auto-archive original video/audio or URL into Google Drive subfolder `originals/video_audio/`
+      const archived = await archiveOriginalToBackend({
+        category: 'video_audio',
+        file: vidInputMode === 'upload' ? vidFile : null,
+        sourceUrl: vidInputMode === 'url' ? vidUrl.trim() : undefined,
+        title: next.title,
+      });
+
+      let origRef: OriginalSourceRef;
+      if (vidInputMode === 'url') {
+        origRef = {
+          kind: 'url',
+          title: next.title,
+          externalUrl: vidUrl.trim(),
+          archivedPaths: archived?.savedPath ? [archived.savedPath] : undefined,
+        };
+      } else {
+        const isAudio = Boolean(vidFile?.type.startsWith('audio/'));
+        const objUrl = vidFile ? URL.createObjectURL(vidFile) : archived?.viewUrl || '';
+        origRef = {
+          kind: isAudio ? 'audio' : 'video',
+          title: vidFile?.name || next.title,
+          urls: objUrl ? [objUrl] : [],
+          archivedPaths: archived?.savedPath ? [archived.savedPath] : undefined,
+        };
+      }
+
+      loadFreshScore(next, origRef);
+      showToast(
+        `影片／音檔辨識完成：${next.title}（${next.notes.length} 音符${archived?.savedPath ? ' · 原檔已存 Google 雲端' : ''}）`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '辨識失敗');
     } finally {
@@ -290,6 +387,7 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
       fd.append('engine', ocrEngine);
       fd.append('score_type', ocrScoreType);
       fd.append('bpm', String(ocrBpm));
+      if (customSaveDir.trim()) fd.append('custom_dir', customSaveDir.trim());
       if (ocrEngine === 'gemini') {
         if (apiKey.trim()) fd.append('gemini_api_key', apiKey.trim());
         fd.append('gemini_model', geminiModel);
@@ -303,9 +401,24 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
       if (ocrAutoTrad) {
         next = convertScoreToTraditional(next).score;
       }
-      setScore(next);
+
+      const archivedList = Array.isArray(parsed.archived_originals)
+        ? (parsed.archived_originals as { savedPath?: string; viewUrl?: string }[])
+        : [];
+      const archivedPaths = archivedList.map((a) => a.savedPath).filter((p): p is string => Boolean(p));
+      const viewUrls =
+        ocrPreviews.length > 0
+          ? ocrPreviews
+          : archivedList.map((a) => a.viewUrl).filter((u): u is string => Boolean(u));
+
+      loadFreshScore(next, {
+        kind: 'image',
+        title: next.title,
+        urls: viewUrls,
+        archivedPaths,
+      });
       showToast(
-        `圖片 OCR 辨識完成：${next.title}（${next.notes.length} 音符${ocrAutoTrad ? ' · 已自動簡轉繁' : ''}）`
+        `圖片 OCR 辨識完成：${next.title}（${next.notes.length} 音符${ocrAutoTrad ? ' · 已自動簡轉繁' : ''}${archivedPaths.length ? ' · 原圖已存 Google 雲端' : ''}）`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '圖片 OCR 辨識失敗');
@@ -338,7 +451,20 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
           chords: parsed.chords,
           duration: parsed.duration,
         });
-        setScore(next);
+        const gpBlobUrl = URL.createObjectURL(file);
+        const summary = [
+          `原始檔案：${file.name}`,
+          `曲名：${parsed.title}`,
+          `速度：${parsed.bpm} BPM · 調性：${parsed.key} · 拍號：${parsed.timeSig}`,
+          `共 ${parsed.tracks.length} 條可用音軌：`,
+          ...parsed.tracks.map((tr, i) => `  ${i + 1}. ${tr.name}（${tr.noteCount} 音符 · ${tr.duration}s）`),
+        ].join('\n');
+        loadFreshScore(next, {
+          kind: 'guitarpro',
+          title: file.name,
+          urls: [gpBlobUrl],
+          summary,
+        });
         if (parsed.tracks.length > 0) {
           setGpTracks(parsed.tracks);
           setGpMeta({ title: parsed.title, bpm: parsed.bpm, key: parsed.key });
@@ -359,7 +485,11 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
       const text = await file.text();
       setImportText(text);
       const parsed = parseImportedScore(text, 'auto', file.name, importBpm);
-      setScore(parsed);
+      loadFreshScore(parsed, {
+        kind: 'text',
+        title: file.name,
+        rawText: text,
+      });
       setGpTracks([]);
       showToast(`已匯入樂譜：${parsed.title}（${parsed.notes.length} 音符）`);
     } catch (err) {
@@ -382,11 +512,13 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
     a.download = `${safeName}.${format === 'json' ? 'ainote.json' : 'txt'}`;
     a.click();
     URL.revokeObjectURL(url);
+    setSavedSnapshot(score);
+    setIsDirty(false);
     showToast(`已下載至本機：${a.download}`);
   };
 
   // Save to Google Drive (via backend)
-  const handleSaveToGoogleDrive = async () => {
+  const handleSaveToGoogleDrive = async (): Promise<boolean> => {
     const safeName = (score.title || 'guitarmaster_score').replace(/[\\/:*?"<>|]+/g, '_');
     const jsonContent = JSON.stringify(unifiedScoreToAINoteV1(score), null, 2);
     try {
@@ -402,10 +534,32 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || '儲存失敗');
+      setSavedSnapshot(score);
+      setIsDirty(false);
       showToast(`已存檔至雲端硬碟：${data.savedPath}`);
+      return true;
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Google 雲端硬碟存檔失敗，請設定路徑');
       setShowSavePathModal(true);
+      return false;
+    }
+  };
+
+  // Editor Save & Discard handlers
+  const handleSaveEdits = async (): Promise<boolean> => {
+    if (isLocalHost && backendOnline) {
+      return await handleSaveToGoogleDrive();
+    }
+    handleSaveLocalDownload('json');
+    return true;
+  };
+
+  const handleDiscardEdits = () => {
+    if (!isDirty) return;
+    if (window.confirm('確定要放棄此次所有未存檔修改，並還原為上次存檔的版本嗎？')) {
+      setScore(savedSnapshot);
+      setIsDirty(false);
+      showToast('已放棄此次編輯並還原為上次存檔狀態');
     }
   };
 
@@ -828,18 +982,23 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
               style={{ height: 34, whiteSpace: 'nowrap' }}
               onClick={() => {
                 const { score: converted, changedCount } = convertScoreToTraditional(score);
-                setScore(converted);
-                showToast(
-                  changedCount > 0
-                    ? `已將曲名與歌詞轉為繁體中文（共轉換 ${changedCount} 處）`
-                    : '目前歌詞已是繁體中文（無需轉換）'
-                );
+                if (changedCount > 0) {
+                  handleEditorChange(converted);
+                  showToast(`已將曲名與歌詞轉為繁體中文（共轉換 ${changedCount} 處）`);
+                } else {
+                  showToast('目前歌詞已是繁體中文（無需轉換）');
+                }
               }}
               title="一鍵將目前樂譜的曲名與所有歌詞從簡體轉為繁體"
             >
               簡體轉繁體
             </button>
-            <button className="btn btn-primary" style={{ flex: 1, minWidth: 180 }} disabled={loading} onClick={handleAnalyzeImages}>
+            <button
+              className="btn btn-primary"
+              style={{ flex: 1, minWidth: 180 }}
+              disabled={loading}
+              onClick={() => guardUnsaved('重新執行圖片 OCR 辨識', () => void handleAnalyzeImages())}
+            >
               {loading ? <Loader2 size={14} /> : <Sparkles size={14} />}
               {loading ? 'OCR 辨識中...' : `開始 OCR 辨識（已選 ${ocrFiles.length} 張圖片）`}
             </button>
@@ -884,7 +1043,9 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
               style={{ display: 'none' }}
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) void handleExternalFileUpload(f);
+                if (f) {
+                  guardUnsaved(`匯入檔案「${f.name}」`, () => void handleExternalFileUpload(f));
+                }
                 e.target.value = '';
               }}
             />
@@ -987,13 +1148,19 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
               className="btn btn-primary btn-sm"
               onClick={() => {
                 if (!importText.trim()) return;
-                try {
-                  const parsed = parseImportedScore(importText, importFormat, '', importBpm);
-                  setScore(parsed);
-                  showToast(`已解析載入：${parsed.title}（${parsed.notes.length} 音符）`);
-                } catch (err) {
-                  setErrorMsg(err instanceof Error ? err.message : '解析失敗');
-                }
+                guardUnsaved('解析並載入貼上的樂譜', () => {
+                  try {
+                    const parsed = parseImportedScore(importText, importFormat, '', importBpm);
+                    loadFreshScore(parsed, {
+                      kind: 'text',
+                      title: `${parsed.title}（貼上文字）`,
+                      rawText: importText,
+                    });
+                    showToast(`已解析載入：${parsed.title}（${parsed.notes.length} 音符）`);
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : '解析失敗');
+                  }
+                });
               }}
             >
               解析並載入至下方編輯器
@@ -1286,7 +1453,7 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
               >
                 <Printer size={13} /> 列印 / 另存 PDF
               </button>
-              <button className="btn btn-primary btn-sm" onClick={() => onSendToPlayer(score)}>
+              <button className="btn btn-primary btn-sm" onClick={() => guardUnsaved('送至「樂譜演奏」', () => onSendToPlayer(score))}>
                 <Play size={13} fill="currentColor" /> 送至「樂譜演奏」
               </button>
             </div>
@@ -1295,7 +1462,15 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
       ) : (
         <>
           {/* Full-Width Whole-Page Score Editor (shown under Tab 1 / 2 / 3) */}
-          <FullPageScoreEditor score={score} onChange={setScore} showToast={showToast} />
+          <FullPageScoreEditor
+            score={score}
+            onChange={handleEditorChange}
+            showToast={showToast}
+            originalSource={originalSource}
+            isDirty={isDirty}
+            onSaveEdits={() => void handleSaveEdits()}
+            onDiscardEdits={handleDiscardEdits}
+          />
 
           {/* Bottom Unified Save & Send Bar */}
           <div
@@ -1303,7 +1478,7 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
           >
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button className="btn btn-primary" onClick={() => onSendToPlayer(score)}>
+              <button className="btn btn-primary" onClick={() => guardUnsaved('送至「樂譜演奏」', () => onSendToPlayer(score))}>
                 <Play size={14} fill="currentColor" /> 送至「樂譜演奏」立即播放
               </button>
               <button className="btn btn-outline-active" onClick={() => setActiveTab('export')}>
@@ -1344,6 +1519,53 @@ export const ScoreRecognitionPage: React.FC<ScoreRecognitionPageProps> = ({
             </div>
           </div>
         </>
+      )}
+
+      {/* Unsaved Edits Confirmation Modal */}
+      {pendingUnsaved && (
+        <div className="modal-backdrop" onClick={() => setPendingUnsaved(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <h3 style={{ margin: 0, fontSize: 17, color: '#FCD34D' }}>有尚未存檔的樂譜修改</h3>
+              <button className="btn btn-icon btn-sm" onClick={() => setPendingUnsaved(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <p style={{ margin: '0 0 14px', fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              你在「整頁樂譜編輯器」對《{score.title}》做了修改但尚未存檔。在執行「{pendingUnsaved.label}」之前，要如何處理這些修改？
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn btn-sm" onClick={() => setPendingUnsaved(null)}>
+                取消返回編輯
+              </button>
+              <button
+                className="btn btn-sm"
+                style={{ background: 'rgba(239, 68, 68, 0.16)', borderColor: 'rgba(239, 68, 68, 0.5)', color: '#FCA5A5' }}
+                onClick={() => {
+                  const act = pendingUnsaved.run;
+                  setScore(savedSnapshot);
+                  setIsDirty(false);
+                  setPendingUnsaved(null);
+                  act();
+                }}
+              >
+                放棄修改並繼續
+              </button>
+              <button
+                className="btn btn-sm"
+                style={{ background: '#059669', borderColor: '#10B981', color: '#FFFFFF', fontWeight: 700 }}
+                onClick={async () => {
+                  const act = pendingUnsaved.run;
+                  const ok = await handleSaveEdits();
+                  setPendingUnsaved(null);
+                  if (ok) act();
+                }}
+              >
+                存檔並繼續
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Save Path Settings Modal */}

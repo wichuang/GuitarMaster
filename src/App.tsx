@@ -87,6 +87,7 @@ const FAVORITES_KEY = 'guitar-master-favorites-v1';
 
 export default function App() {
   const [activePage, setActivePage] = useState<PageId>(IS_LOCAL_HOST ? 'recognize' : 'score');
+  const [editorHasUnsaved, setEditorHasUnsaved] = useState<boolean>(false);
   const [transferredScore, setTransferredScore] = useState<{ score: UnifiedScore; nonce: number } | null>(null);
   const [switcherOpen, setSwitcherOpen] = useState<boolean>(false);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
@@ -247,7 +248,22 @@ export default function App() {
     showToast(`已收藏並同步：${title}`);
   };
 
+  const navigateToPage = (target: PageId) => {
+    if (activePage === 'recognize' && target !== 'recognize' && editorHasUnsaved) {
+      const ok = window.confirm('「整頁樂譜編輯器」有尚未存檔的修改，確定要離開並放棄提醒嗎？\n（按「取消」可留在編輯器先存檔）');
+      if (!ok) return;
+      setEditorHasUnsaved(false);
+    }
+    setPendingFavorite(null);
+    setActivePage(target);
+  };
+
   const handleOpenFavorite = (fav: FavoriteItem) => {
+    if (activePage === 'recognize' && fav.pageId !== 'recognize' && editorHasUnsaved) {
+      const ok = window.confirm('「整頁樂譜編輯器」有尚未存檔的修改，確定要離開嗎？');
+      if (!ok) return;
+      setEditorHasUnsaved(false);
+    }
     setPendingFavorite({ fav, nonce: Date.now() });
     setActivePage(fav.pageId as PageId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -270,10 +286,7 @@ export default function App() {
           <button
             key={item.id}
             className={`sidebar-nav-btn ${activePage === item.id ? 'active' : ''}`}
-            onClick={() => {
-              setPendingFavorite(null);
-              setActivePage(item.id);
-            }}
+            onClick={() => navigateToPage(item.id)}
           >
             {item.icon}
             <span>{item.label}</span>
@@ -303,8 +316,7 @@ export default function App() {
                       key={item.id}
                       className={`switcher-item ${activePage === item.id ? 'active' : ''}`}
                       onClick={() => {
-                        setPendingFavorite(null);
-                        setActivePage(item.id);
+                        navigateToPage(item.id);
                         setSwitcherOpen(false);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
@@ -331,7 +343,9 @@ export default function App() {
           {activePage === 'recognize' && (
             <ScoreRecognitionPage
               isLocalHost={IS_LOCAL_HOST}
+              onDirtyChange={setEditorHasUnsaved}
               onSendToPlayer={(nextScore) => {
+                setEditorHasUnsaved(false);
                 setTransferredScore({ score: nextScore, nonce: Date.now() });
                 setActivePage('score');
                 window.scrollTo({ top: 0, behavior: 'smooth' });

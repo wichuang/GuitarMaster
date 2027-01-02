@@ -15,6 +15,9 @@ import {
   ArrowRight,
   Shuffle,
   Sparkles,
+  ExternalLink,
+  Save,
+  XCircle,
 } from 'lucide-react';
 import {
   ScoreTechnique,
@@ -28,11 +31,16 @@ import { NOTE_NAMES_SHARP, STANDARD_TUNING_MIDI, noteToSemitone } from '../music
 import { getChordVoicings, voicingToMidiNotes } from '../music/chords';
 import { Articulation, GuitarTone, audioEngine } from '../audio/audioEngine';
 import { convertScoreToTraditional } from '../utils/zhConvert';
+import { OriginalSourceRef, openOriginalSourceWindow } from '../utils/originalViewer';
 
 interface FullPageScoreEditorProps {
   score: UnifiedScore;
   onChange: (next: UnifiedScore) => void;
   showToast: (msg: string) => void;
+  originalSource?: OriginalSourceRef | null;
+  isDirty?: boolean;
+  onSaveEdits?: () => void;
+  onDiscardEdits?: () => void;
 }
 
 const JIANPU_MAP: Record<number, string> = {
@@ -193,6 +201,10 @@ export const FullPageScoreEditor: React.FC<FullPageScoreEditorProps> = ({
   score,
   onChange,
   showToast,
+  originalSource = null,
+  isDirty = false,
+  onSaveEdits,
+  onDiscardEdits,
 }) => {
   const [undoStack, setUndoStack] = useState<UnifiedScore[]>([]);
   const [redoStack, setRedoStack] = useState<UnifiedScore[]>([]);
@@ -662,13 +674,81 @@ export const FullPageScoreEditor: React.FC<FullPageScoreEditorProps> = ({
         overflowY: fullscreen ? 'auto' : 'visible',
       }}
     >
-      {/* Top Editor Header + Continuous Playback Controls */}
+      {/* Top Editor Header + Continuous Playback Controls + Compare Original / Save / Discard */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-        <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ fontSize: 15.5, fontWeight: 800, color: '#F1F5FF' }}>整頁樂譜編輯器</span>
-          <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginLeft: 8 }}>
-            單擊選取／雙擊該音符起播・點弦線空白處新增・快捷鍵 Space 播放 / ←→ 切音 / ↑↓ 調格
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              padding: '2px 8px',
+              borderRadius: 999,
+              background: isDirty ? 'rgba(245, 158, 11, 0.16)' : 'rgba(16, 185, 129, 0.14)',
+              border: `1px solid ${isDirty ? 'rgba(245, 158, 11, 0.5)' : 'rgba(16, 185, 129, 0.35)'}`,
+              color: isDirty ? '#FCD34D' : '#6EE7B7',
+            }}
+          >
+            {isDirty ? '● 有未存檔修改' : '✓ 已存檔'}
           </span>
+          {originalSource && (
+            <button
+              className="btn btn-sm"
+              style={{
+                height: 26,
+                fontSize: 11.5,
+                background: 'rgba(56, 189, 248, 0.14)',
+                borderColor: 'rgba(56, 189, 248, 0.55)',
+                color: '#7DD3FC',
+                fontWeight: 700,
+              }}
+              onClick={() => {
+                const ok = openOriginalSourceWindow(originalSource);
+                if (!ok) showToast('瀏覽器阻擋了彈出視窗，請允許本站開啟新視窗以比對原檔');
+              }}
+              title={
+                originalSource.archivedPaths?.length
+                  ? `另開視窗比對原檔（已自動歸檔至：${originalSource.archivedPaths[0]}）`
+                  : `另開視窗比對原始檔案：${originalSource.title}`
+              }
+            >
+              <ExternalLink size={12} /> 另開視窗比對原檔
+            </button>
+          )}
+          {onSaveEdits && (
+            <button
+              className="btn btn-sm"
+              style={{
+                height: 26,
+                fontSize: 11.5,
+                background: isDirty ? '#059669' : '#182438',
+                borderColor: isDirty ? '#10B981' : '#2D3E5E',
+                color: isDirty ? '#FFFFFF' : '#94A3B8',
+                fontWeight: 700,
+              }}
+              onClick={onSaveEdits}
+              title="儲存目前編輯（會同步存檔至 Google 雲端硬碟或本機並清除未存檔標記）"
+            >
+              <Save size={12} /> 存檔
+            </button>
+          )}
+          {onDiscardEdits && isDirty && (
+            <button
+              className="btn btn-sm"
+              style={{
+                height: 26,
+                fontSize: 11.5,
+                background: 'rgba(239, 68, 68, 0.14)',
+                borderColor: 'rgba(239, 68, 68, 0.5)',
+                color: '#FCA5A5',
+                fontWeight: 700,
+              }}
+              onClick={onDiscardEdits}
+              title="放棄此次所有未存檔修改，還原為上次存檔版本"
+            >
+              <XCircle size={12} /> 放棄編輯
+            </button>
+          )}
         </div>
         <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
           <button className="btn btn-sm" onClick={handleUndo} disabled={undoStack.length === 0} title="復原 (Cmd+Z)">

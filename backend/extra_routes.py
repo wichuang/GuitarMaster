@@ -1,16 +1,20 @@
 import glob
 import io
 import json
+import mimetypes
 import os
 import re
 import subprocess
 import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
+from urllib.parse import quote
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from jianpu_ocr_parser import parse_ocr_pages
@@ -55,6 +59,83 @@ class SaveScoreRequest(BaseModel):
     content: str
     target: str = "gdrive"  # "gdrive" | "local" | "custom"
     customDir: Optional[str] = None
+
+
+def _resolve_base_storage_dir(custom_dir: Optional[str] = None) -> Path:
+    if custom_dir and custom_dir.strip():
+        return Path(os.path.expanduser(custom_dir.strip())).resolve()
+    detected = _detect_gdrive_dir()
+    if detected:
+        return Path(detected)
+    return Path.home() / "Documents" / "GuitarMaster"
+
+
+def _archive_bytes_to_subdir(
+    data: bytes,
+    filename: str,
+    category: str,
+    custom_dir: Optional[str] = None,
+) -> dict:
+    """Archive an original uploaded file into Google Drive (or local fallback) subfolder."""
+    safe_cat = re.sub(r"[^a-zA-Z0-9_-]+", "_", category).strip("_") or "others"
+    safe_name = re.sub(r'[\\/:*?"<>|]+', "_", filename or "original.bin").strip() or "original.bin"
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    base_dir = _resolve_base_storage_dir(custom_dir)
+    sub_dir = base_dir / "originals" / safe_cat
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    out_path = sub_dir / f"{stamp}_{safe_name}"
+    out_path.write_bytes(data)
+    return {
+        "name": safe_name,
+        "category": safe_cat,
+        "savedPath": str(out_path),
+        "viewUrl": f"/api/ai/storage/original?path={quote(str(out_path))}",
+    }
+
+
+@router.post("/api/storage/archive-original")
+async def archive_original_file(
+    category: str = Form("video_audio"),
+    custom_dir: Optional[str] = Form(None),
+    source_url: Optional[str] = Form(None),
+    title: Optional[str] = Form(None),
+    file: Optional[UploadFile] = File(None),
+):
+    try:
+        if file is not None:
+            raw = await file.read()
+            info = _archive_bytes_to_subdir(raw, file.filename or "media.bin", category, custom_dir)
+            return {"ok": True, **info}
+        if source_url and source_url.strip():
+            safe_title = re.sub(r'[\\/:*?"<>|]+', "_", (title or "video_link")).strip() or "video_link"
+            content = f"[InternetShortcut]\nURL={source_url.strip()}\n"
+            info = _archive_bytes_to_subdir(content.encode("utf-8"), f"{safe_title}.url", category, custom_dir)
+            return {"ok": True, **info, "externalUrl": source_url.strip()}
+        raise HTTPException(status_code=400, detail="請提供要歸檔的原始檔案或網址。")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"原始檔案備份失敗：{exc}")
+
+
+@router.get("/api/storage/original")
+async def serve_archived_original(path: str = Query(...)):
+    target = Path(path).resolve()
+    allowed_roots = [
+        (Path.home() / "Documents" / "GuitarMaster").resolve(),
+        (BACKEND_DIR / "media_cache").resolve(),
+    ]
+    gdrive = _detect_gdrive_dir()
+    if gdrive:
+        allowed_roots.append(Path(gdrive).resolve())
+    # Allow user custom dir under home if inside a GuitarMaster folder
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="找不到原始檔案。")
+    in_allowed = any(str(target).startswith(str(root)) for root in allowed_roots) or "GuitarMaster" in str(target)
+    if not in_allowed:
+        raise HTTPException(status_code=403, detail="不允許存取此目錄以外的檔案。")
+    media_type, _ = mimetypes.guess_type(str(target))
+    return FileResponse(str(target), media_type=media_type or "application/octet-stream", filename=target.name)
 
 
 @router.post("/api/storage/save")
@@ -112,19 +193,28 @@ async def analyze_score_images(
     bpm: int = Form(96),
     gemini_api_key: Optional[str] = Form(None),
     gemini_model: Optional[str] = Form("gemini-4-hydrogen"),
+    custom_dir: Optional[str] = Form(None),
 ):
     if not files:
         raise HTTPException(status_code=400, detail="請至少上傳一張樂譜圖片。")
 
     tmp_paths: List[str] = []
+    archived_originals: List[dict] = []
     try:
-        for f in files:
+        for idx, f in enumerate(files):
             suffix = Path(f.filename or "score.png").suffix or ".png"
             data = await f.read()
             tf = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
             tf.write(data)
             tf.close()
             tmp_paths.append(tf.name)
+            try:
+                orig_name = f.filename or f"ocr_page_{idx + 1}{suffix}"
+                archived_originals.append(
+                    _archive_bytes_to_subdir(data, orig_name, "ocr_images", custom_dir)
+                )
+            except Exception:
+                pass
 
         title = Path(files[0].filename or "OCR 辨識樂譜").stem
 
@@ -182,6 +272,7 @@ Rules:
                     "engine": "Gemini Vision OCR",
                     "chords": raw_json.get("chords") or [],
                     "notes": raw_json.get("notes") or [],
+                    "archived_originals": archived_originals,
                 }
             except HTTPException:
                 raise
@@ -206,6 +297,7 @@ Rules:
             "ocr_lines": result["ocr_lines"],
             "chords": result["chords"],
             "notes": result["notes"],
+            "archived_originals": archived_originals,
         }
     finally:
         for p in tmp_paths:
